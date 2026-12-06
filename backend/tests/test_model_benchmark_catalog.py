@@ -689,3 +689,16 @@ def test_restored_models_cite_sources_as_recorded_in_july():
             assert (
                 source.title, str(source.url), source.published_at, source.verified_at
             ) == want
+
+
+def test_catalog_merges_the_history_package():
+    from app.model_benchmarks import history
+
+    model_ids = {model.id for model in CATALOG.models}
+    benchmark_ids = {benchmark.id for benchmark in CATALOG.benchmarks}
+    score_keys = {(score.model_id, score.benchmark_id) for score in CATALOG.scores}
+    assert {model.id for model in history.MODELS} <= model_ids
+    assert {benchmark.id for benchmark in history.BENCHMARKS} <= benchmark_ids
+    assert {(score.model_id, score.benchmark_id) for score in history.SCORES} <= score_keys
+    assert CATALOG.last_verified_at == max((date(2026, 12, 5), *history.STAGE_DATES))
+    assert CATALOG.catalog_version == CATALOG.last_verified_at.isoformat()
