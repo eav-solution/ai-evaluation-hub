@@ -2,6 +2,7 @@ import {describe, expect, it} from "vitest";
 
 import {
   filterModels,
+  formatContextWindow,
   formatTokenPrice,
   benchmarksWithResults,
   isArchived,
@@ -93,5 +94,10 @@ describe("model benchmark utilities", () => {
     expect(scoreDelta(70, 71.2, "higher_is_better")).toEqual({delta: expect.closeTo(-1.2), favorable: false});
     expect(scoreDelta(3, 5, "lower_is_better").favorable).toBe(true);
     expect(scoreDelta(5, 5, "higher_is_better").favorable).toBeNull();
+  });
+
+  it("formats a disclosed context window and shows a dash when it was never disclosed", () => {
+    expect(formatContextWindow(128000)).toBe("128,000 tokens");
+    expect(formatContextWindow(null)).toBe("—");
   });
 });

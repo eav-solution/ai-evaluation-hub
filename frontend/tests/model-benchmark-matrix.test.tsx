@@ -84,6 +84,25 @@ describe("ModelBenchmarkMatrix", () => {
     expect(screen.getAllByText("Not applicable")).toHaveLength(3);
   });
 
+  it("shows a dash for a context window the provider never disclosed", () => {
+    render(
+      <ModelBenchmarkMatrix
+        view="specs"
+        models={[{...catalog.models[0], context_window_tokens: null}]}
+        providers={catalog.providers}
+        benchmarks={[]}
+        scores={catalog.scores}
+        sort={null}
+        onSort={vi.fn()}
+        onOpenInfo={vi.fn()}
+        onSelectScore={vi.fn()}
+        onSelectModel={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("cell", {name: "—"})).toBeInTheDocument();
+  });
+
   it("renders the full model identity and weight status in every row", () => {
     renderMatrix("text_code");
 

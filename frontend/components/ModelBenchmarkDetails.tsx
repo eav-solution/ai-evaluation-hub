@@ -4,6 +4,7 @@ import {useEffect, useRef} from "react";
 import type {ReactNode} from "react";
 
 import {
+  formatContextWindow,
   formatTokenPrice,
   isArchived,
   isReviewNeeded,
@@ -124,7 +125,7 @@ function ModelDetails({selection}: {selection: Extract<DetailSelection, {kind: "
           ["Provider", provider.display_name],
           ["Tier", `${formatTier(model.tier)} — ${model.tier_reason}`],
           ["Release date", model.release_date],
-          ["Context window", `${model.context_window_tokens.toLocaleString("en-US")} tokens`],
+          ["Context window", formatContextWindow(model.context_window_tokens)],
           ["Input modalities", formatModalities(model.input_modalities)],
           ["Output modalities", formatModalities(model.output_modalities)],
           ["Weights", formatWeights(model.weights_status)],

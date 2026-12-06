@@ -64,7 +64,7 @@ export type ModelRecord = {
   tier: ModelTier;
   tier_reason: string;
   release_date: string;
-  context_window_tokens: number;
+  context_window_tokens: number | null;
   input_modalities: Modality[];
   output_modalities: Modality[];
   weights_status: WeightsStatus;
@@ -232,6 +232,10 @@ export function isReviewNeeded(verifiedAt: string, now = new Date()): boolean {
   const nowDay = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   const ageInDays = (nowDay - verifiedDay) / (24 * 60 * 60 * 1000);
   return ageInDays > 90;
+}
+
+export function formatContextWindow(tokens: number | null): string {
+  return tokens === null ? "—" : `${tokens.toLocaleString("en-US")} tokens`;
 }
 
 export function formatTokenPrice(price: TokenPrice): string {

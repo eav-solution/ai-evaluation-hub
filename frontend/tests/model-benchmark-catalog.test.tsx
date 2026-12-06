@@ -221,6 +221,21 @@ describe("ModelBenchmarkCatalog", () => {
     expect(screen.getByRole("button", {name: "Text & Code"})).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("shows a dash in model details for a context window the provider never disclosed", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api).mockResolvedValue({
+      ...catalog,
+      models: [{...catalog.models[0], context_window_tokens: null}, ...catalog.models.slice(1)],
+    });
+    render(<ModelBenchmarkCatalog />);
+    await screen.findByText("GPT Test Frontier");
+
+    await user.click(screen.getByRole("button", {name: "View details for GPT Test Frontier"}));
+    const modelDetails = screen.getByRole("complementary", {name: "Benchmark details"});
+    expect(within(modelDetails).getByText("—")).toBeInTheDocument();
+    expect(within(modelDetails).queryByText(/null/)).not.toBeInTheDocument();
+  });
+
   it("marks stale catalog and selected model entries as needing review", async () => {
     vi.mocked(api).mockResolvedValueOnce(staleCatalog());
     const user = userEvent.setup();
