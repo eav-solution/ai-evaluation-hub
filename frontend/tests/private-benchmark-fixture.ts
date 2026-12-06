@@ -31,7 +31,7 @@ export const privateCatalog: PrivateBenchmarkCatalogPayload = {
     {configuration_id: "frontier-fp8", benchmark_id: "latency-test", value: 8, run_at: "2026-12-01", setup: [], notes: null, artifact_url: null},
     {configuration_id: "frontier-fp8", benchmark_id: "terminal-bench-2-1", value: 55, run_at: "2026-12-01", setup: [], notes: null, artifact_url: null},
     {configuration_id: "frontier-fp8", benchmark_id: "old-bench", value: 45, run_at: "2026-12-01", setup: [], notes: null, artifact_url: null},
-    {configuration_id: "frontier-bf16", benchmark_id: "mmlu-pro", value: 90.01, run_at: "2026-12-01", setup: [], notes: null, artifact_url: null},
+    {configuration_id: "frontier-bf16", benchmark_id: "mmlu-pro", value: 90, run_at: "2026-12-01", setup: [], notes: null, artifact_url: null},
     {configuration_id: "frontier-bf16", benchmark_id: "mmmu-pro", value: 78, run_at: "2026-12-01", setup: [], notes: null, artifact_url: null},
     {configuration_id: "lite-int4", benchmark_id: "mmlu-pro", value: 65, run_at: "2026-12-01", setup: [], notes: null, artifact_url: null},
     {configuration_id: "old-fp16", benchmark_id: "mmlu-pro", value: 71, run_at: "2026-12-01", setup: [], notes: null, artifact_url: null},

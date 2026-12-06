@@ -40,8 +40,11 @@ type Selection = {
 
 type Data = {pub: ModelBenchmarkCatalogPayload; priv: PrivateBenchmarkCatalogPayload};
 
-function formatDelta(delta: number): string {
-  const text = Math.abs(delta).toFixed(1);
+const decimals = (n: number) => Math.max(1, String(n).split(".")[1]?.length ?? 0);
+const deltaPrecision = (a: number, b: number) => Math.max(decimals(a), decimals(b));
+
+function formatDelta(delta: number, precision: number): string {
+  const text = Math.abs(delta).toFixed(precision);
   return `${delta < 0 ? "−" : "+"}${text}`;
 }
 
@@ -160,7 +163,8 @@ export function PrivateBenchmarkCatalog(): ReactNode {
                     if (!result) return <td key={benchmark.id}>Not run</td>;
                     const publicScore = publicScoreFor(pub.scores, model.id, benchmark.id);
                     const delta = publicScore ? scoreDelta(result.value, publicScore.value, benchmark.direction) : null;
-                    const neutral = !delta || delta.favorable === null || Number(delta.delta.toFixed(1)) === 0;
+                    const precision = publicScore ? deltaPrecision(result.value, publicScore.value) : 1;
+                    const neutral = !delta || delta.favorable === null || Number(delta.delta.toFixed(precision)) === 0;
                     return (
                       <td key={benchmark.id}>
                         <button
@@ -173,7 +177,7 @@ export function PrivateBenchmarkCatalog(): ReactNode {
                         </button>
                         {publicScore && delta ? (
                           <span className={`private-benchmark-delta${neutral ? "" : delta.favorable ? " favorable" : " unfavorable"}`}>
-                            Public {publicScore.value} ({formatDelta(delta.delta)})
+                            Public {publicScore.value} ({formatDelta(delta.delta, precision)})
                           </span>
                         ) : <span className="private-benchmark-delta">Public —</span>}
                       </td>
@@ -265,6 +269,7 @@ function PrivateDetails({selection, onClose}: {selection: Selection | null; onCl
         {publicScore && (
           <DetailSection heading="Public score">
             <DetailList rows={[
+              ["Setup variant", benchmark.setup_variant],
               ["Score", `${publicScore.value} ${benchmark.unit}`],
               ...setupRows(publicScore.setup),
               ["Source", <a href={publicScore.source.url} target="_blank" rel="noreferrer noopener">{publicScore.source.title}</a>],

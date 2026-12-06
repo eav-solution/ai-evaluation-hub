@@ -254,7 +254,7 @@ export const catalog: ModelBenchmarkCatalogPayload = {
   ],
 };
 
-const archivedAt = "2026-12-01T00:00:00Z";
+const archivedAt = "2026-12-01";
 const archivedModel = (id: string, name: string, releaseDate: string, tier: "frontier" | "lite") => ({
   ...catalog.models[0],
   id,

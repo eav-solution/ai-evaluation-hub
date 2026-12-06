@@ -92,6 +92,16 @@ describe("PrivateBenchmarkCatalog", () => {
     }
   });
 
+  it("shows deltas at the score precision and colours a sub-tenth difference", async () => {
+    vi.mocked(api).mockImplementation(async (url: string) => (url === "/api/model-benchmarks/private"
+      ? {...privateCatalog, results: [{...privateCatalog.results[1], configuration_id: "frontier-bf16", value: 88.3}]}
+      : {...publicCatalog, scores: publicCatalog.scores.map((s) => (s.model_id === "gpt-test-frontier" && s.benchmark_id === "mmlu-pro" ? {...s, value: 88.34} : s))}) as never);
+    await renderLoaded();
+    const delta = within(cell(/MMLU-Pro result for GPT Test Frontier BF16/)).getByText(/Public 88.34/);
+    expect(delta).toHaveTextContent("(−0.04)");
+    expect(delta).toHaveClass("unfavorable");
+  });
+
   it("lists configurations of archived models under Older models with their public delta", async () => {
     await renderLoaded();
     const older = screen.getByRole("region", {name: "Older models"});
@@ -164,7 +174,7 @@ describe("PrivateBenchmarkCatalog", () => {
     await renderLoaded();
     await user.click(screen.getByRole("button", {name: /SWE-bench Pro result for GPT Test Frontier FP8 vLLM/}));
     const panel = await screen.findByRole("complementary");
-    for (const text of ["FP8 vLLM", "vLLM 0.9", "lm-eval 0.4", "GPU", "8x H100", "Config note", "Attempts", "Result note", "Scaffold", "Public agent", "Provider model documentation"]) {
+    for (const text of ["FP8 vLLM", "vLLM 0.9", "lm-eval 0.4", "GPU", "8x H100", "Config note", "Attempts", "Result note", "Scaffold", "Public agent", "Provider model documentation", "Setup variant"]) {
       expect(within(panel).getByText(text)).toBeInTheDocument();
     }
     expect(within(panel).getByRole("link", {name: /artifact/i})).toHaveAttribute("href", "https://example.com/run-1");

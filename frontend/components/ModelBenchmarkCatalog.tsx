@@ -81,7 +81,10 @@ export function ModelBenchmarkCatalog(): ReactNode {
 
     const filtered = filterModels(catalog.models, {...filters, tier: "all"});
     const order = (list: ModelRecord[], defaultOrder: (list: ModelRecord[]) => ModelRecord[]) => {
-      if (view !== "specs" && sort) return sortModelsByScore(list, catalog.scores, sort.benchmarkId, sort.order);
+      const scored = sort && list.some((model) => catalog.scores.some(
+        (score) => score.model_id === model.id && score.benchmark_id === sort.benchmarkId,
+      ));
+      if (view !== "specs" && sort && scored) return sortModelsByScore(list, catalog.scores, sort.benchmarkId, sort.order);
       return defaultOrder(list);
     };
     const byName = (list: ModelRecord[]) => [...list].sort((a, b) => a.display_name.localeCompare(b.display_name));

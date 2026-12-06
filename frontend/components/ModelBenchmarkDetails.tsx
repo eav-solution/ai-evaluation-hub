@@ -130,6 +130,7 @@ function ModelDetails({selection}: {selection: Extract<DetailSelection, {kind: "
           ["Weights", formatWeights(model.weights_status)],
           ["Availability", formatAvailability(model.availability)],
           ["Model verified", <VerifiedDate date={model.verified_at} archived={isArchived(model)} />],
+          ...(model.archived_at ? [["Archived", model.archived_at] as [string, ReactNode]] : []),
         ]} />
       </DetailSection>
       <SourceDetails heading="Specification source" source={model.specification_source} archived={isArchived(model)} />

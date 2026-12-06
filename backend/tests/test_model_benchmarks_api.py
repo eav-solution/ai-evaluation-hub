@@ -17,6 +17,9 @@ def test_model_benchmarks_returns_normalized_global_catalog(client, auth_headers
     assert payload["scores"]
     assert all(model["display_name"] for model in payload["models"])
     assert all(score["source"]["url"].startswith("https://") for score in payload["scores"])
+    for key in ("models", "benchmarks"):
+        assert all("archived_at" in item for item in payload[key])
+        assert any(item["archived_at"] for item in payload[key])
 
 
 def test_private_benchmarks_requires_login(client):
