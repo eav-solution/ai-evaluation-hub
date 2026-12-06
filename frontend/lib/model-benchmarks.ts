@@ -72,6 +72,7 @@ export type ModelRecord = {
   pricing: ModelPricing;
   specification_source: SourceReference;
   verified_at: string;
+  archived_at: string | null;
 };
 
 export type BenchmarkInformation = {
@@ -96,6 +97,7 @@ export type BenchmarkDefinition = {
   setup_variant: string;
   info: BenchmarkInformation;
   official_source: SourceReference;
+  archived_at: string | null;
 };
 
 export type SetupDetail = {
@@ -118,6 +120,33 @@ export type ModelBenchmarkCatalogPayload = {
   models: ModelRecord[];
   benchmarks: BenchmarkDefinition[];
   scores: BenchmarkScore[];
+};
+
+export type RunConfiguration = {
+  id: string;
+  model_id: string;
+  label: string;
+  precision: string;
+  engine: string;
+  harness: string;
+  setup: SetupDetail[];
+  notes: string | null;
+};
+
+export type PrivateBenchmarkResult = {
+  configuration_id: string;
+  benchmark_id: string;
+  value: number;
+  run_at: string;
+  setup: SetupDetail[];
+  notes: string | null;
+  artifact_url: string | null;
+};
+
+export type PrivateBenchmarkCatalogPayload = {
+  last_updated_at: string;
+  configurations: RunConfiguration[];
+  results: PrivateBenchmarkResult[];
 };
 
 export type ModelFilters = {
@@ -160,6 +189,40 @@ export function sortModelsByScore(
     const scoreComparison = order === "asc" ? leftScore - rightScore : rightScore - leftScore;
     return scoreComparison || compareDisplayNames(left, right);
   });
+}
+
+export function isArchived(record: {archived_at: string | null}): boolean {
+  return record.archived_at !== null;
+}
+
+export function sortByReleaseDateDesc(models: ModelRecord[]): ModelRecord[] {
+  return [...models].sort(
+    (left, right) => right.release_date.localeCompare(left.release_date) || compareDisplayNames(left, right),
+  );
+}
+
+export function benchmarksWithResults(
+  benchmarks: BenchmarkDefinition[],
+  pairs: Array<{modelId: string; benchmarkId: string}>,
+  modelIds: Set<string>,
+  track: BenchmarkTrack,
+): BenchmarkDefinition[] {
+  const withResults = new Set(pairs.filter((pair) => modelIds.has(pair.modelId)).map((pair) => pair.benchmarkId));
+  return benchmarks.filter((benchmark) => benchmark.track === track && withResults.has(benchmark.id));
+}
+
+export function publicScoreFor(scores: BenchmarkScore[], modelId: string, benchmarkId: string): BenchmarkScore | undefined {
+  return scores.find((score) => score.model_id === modelId && score.benchmark_id === benchmarkId);
+}
+
+export function scoreDelta(
+  privateValue: number,
+  publicValue: number,
+  direction: ScoreDirection,
+): {delta: number; favorable: boolean | null} {
+  const delta = privateValue - publicValue;
+  if (delta === 0) return {delta, favorable: null};
+  return {delta, favorable: direction === "higher_is_better" ? delta > 0 : delta < 0};
 }
 
 export function isReviewNeeded(verifiedAt: string, now = new Date()): boolean {

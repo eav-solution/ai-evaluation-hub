@@ -73,6 +73,7 @@ export const catalog: ModelBenchmarkCatalogPayload = {
       pricing: {status: "reported", bands: [standardBand], source: verifiedSource, exchange_rate_source: null, note: null},
       specification_source: verifiedSource,
       verified_at: "2026-04-13",
+      archived_at: null,
     },
     {
       id: "gpt-test-lite",
@@ -90,6 +91,7 @@ export const catalog: ModelBenchmarkCatalogPayload = {
       pricing: {status: "not_reported", bands: [], source: verifiedSource, exchange_rate_source: null, note: "No price disclosed."},
       specification_source: verifiedSource,
       verified_at: "2026-07-13",
+      archived_at: null,
     },
     {
       id: "claude-test-frontier",
@@ -107,6 +109,7 @@ export const catalog: ModelBenchmarkCatalogPayload = {
       pricing: {status: "not_applicable", bands: [], source: {...verifiedSource, provider_id: "anthropic"}, exchange_rate_source: null, note: "Weights-only release."},
       specification_source: {...verifiedSource, provider_id: "anthropic"},
       verified_at: "2026-07-13",
+      archived_at: null,
     },
     {
       id: "model-without-score",
@@ -124,6 +127,7 @@ export const catalog: ModelBenchmarkCatalogPayload = {
       pricing: {status: "reported", bands: [standardBand], source: {...verifiedSource, provider_id: "anthropic"}, exchange_rate_source: null, note: null},
       specification_source: {...verifiedSource, provider_id: "anthropic"},
       verified_at: "2026-07-13",
+      archived_at: null,
     },
   ],
   benchmarks: [
@@ -140,6 +144,7 @@ export const catalog: ModelBenchmarkCatalogPayload = {
       setup_variant: "Provider-reported standard setup",
       info: benchmarkInfo,
       official_source: verifiedSource,
+      archived_at: null,
     },
     {
       id: "swe-bench-pro",
@@ -154,6 +159,7 @@ export const catalog: ModelBenchmarkCatalogPayload = {
       setup_variant: "Provider-reported setup; see score details",
       info: benchmarkInfo,
       official_source: verifiedSource,
+      archived_at: null,
     },
     {
       id: "terminal-bench-2-1",
@@ -168,6 +174,7 @@ export const catalog: ModelBenchmarkCatalogPayload = {
       setup_variant: "Provider-reported setup; see score details",
       info: benchmarkInfo,
       official_source: verifiedSource,
+      archived_at: null,
     },
     {
       id: "mmmu-pro",
@@ -182,6 +189,7 @@ export const catalog: ModelBenchmarkCatalogPayload = {
       setup_variant: "No tools",
       info: benchmarkInfo,
       official_source: verifiedSource,
+      archived_at: null,
     },
     {
       id: "mmmu-pro-tools",
@@ -196,6 +204,7 @@ export const catalog: ModelBenchmarkCatalogPayload = {
       setup_variant: "With tools",
       info: benchmarkInfo,
       official_source: verifiedSource,
+      archived_at: null,
     },
     {
       id: "charxiv",
@@ -210,6 +219,7 @@ export const catalog: ModelBenchmarkCatalogPayload = {
       setup_variant: "Provider-reported setup; see score details",
       info: benchmarkInfo,
       official_source: verifiedSource,
+      archived_at: null,
     },
   ],
   scores: [
