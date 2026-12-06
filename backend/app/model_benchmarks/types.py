@@ -167,3 +167,30 @@ class ModelBenchmarkCatalog(CatalogRecord):
     models: tuple[ModelRecord, ...]
     benchmarks: tuple[BenchmarkDefinition, ...]
     scores: tuple[BenchmarkScore, ...]
+
+
+class RunConfiguration(CatalogRecord):
+    id: str = Field(min_length=1)
+    model_id: str = Field(min_length=1)
+    label: str = Field(min_length=1)
+    precision: str = Field(min_length=1)
+    engine: str = Field(min_length=1)
+    harness: str = Field(min_length=1)
+    setup: tuple[SetupDetail, ...] = ()
+    notes: str | None = None
+
+
+class PrivateBenchmarkResult(CatalogRecord):
+    configuration_id: str = Field(min_length=1)
+    benchmark_id: str = Field(min_length=1)
+    value: float
+    run_at: date
+    setup: tuple[SetupDetail, ...] = ()
+    notes: str | None = None
+    artifact_url: HttpsUrl | None = None
+
+
+class PrivateBenchmarkCatalog(CatalogRecord):
+    last_updated_at: date
+    configurations: tuple[RunConfiguration, ...]
+    results: tuple[PrivateBenchmarkResult, ...]

@@ -1,16 +1,23 @@
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 
 from app.model_benchmarks.types import (
     Availability,
     ModelRecord,
+    PrivateBenchmarkCatalog,
+    PrivateBenchmarkResult,
+    RunConfiguration,
     PriceState,
     PricingBand,
     TokenPrice,
     WeightsStatus,
 )
-from app.model_benchmarks.validation import APPROVED_PROVIDER_IDS, validate_catalog
+from app.model_benchmarks.validation import (
+    APPROVED_PROVIDER_IDS,
+    validate_catalog,
+    validate_private_catalog,
+)
 from model_benchmark_fixtures import CATALOG_DATE, PROVIDER_IDS, make_reported_pricing, make_source, make_valid_catalog
 
 
@@ -593,3 +600,106 @@ def test_rejects_benchmark_archived_after_catalog_verification():
     invalid = catalog.model_copy(update={"benchmarks": (late, *catalog.benchmarks[1:])})
     with pytest.raises(ValueError, match="benchmark .* archived after catalog verification date"):
         validate_catalog(invalid)
+
+
+def _private(public):
+    return PrivateBenchmarkCatalog(
+        last_updated_at=date(2026, 12, 5),
+        configurations=(
+            RunConfiguration(
+                id="cfg-1",
+                model_id=public.models[0].id,
+                label="Local",
+                precision="bf16",
+                engine="vllm",
+                harness="lm-eval",
+            ),
+        ),
+        results=(
+            PrivateBenchmarkResult(
+                configuration_id="cfg-1",
+                benchmark_id=public.benchmarks[0].id,
+                value=50.0,
+                run_at=date(2026, 12, 1),
+            ),
+        ),
+    )
+
+
+def _with(private, **update):
+    return private.model_copy(update=update)
+
+
+def test_accepts_valid_private_catalog():
+    public = make_valid_catalog()
+    validate_private_catalog(_private(public), public)
+
+
+def test_accepts_empty_private_catalog():
+    public = make_valid_catalog()
+    validate_private_catalog(
+        PrivateBenchmarkCatalog(last_updated_at=date(2026, 12, 5), configurations=(), results=()),
+        public,
+    )
+
+
+def test_accepts_configuration_of_archived_model():
+    public = make_valid_catalog()
+    archived = public.models[0].model_copy(update={"archived_at": date(2026, 8, 1)})
+    public = _replace_model(public, 0, archived)
+    validate_private_catalog(_private(public), public)
+
+
+def _dup_config(p):
+    return _with(p, configurations=p.configurations * 2)
+
+
+def _bad_model(p):
+    return _with(p, configurations=(p.configurations[0].model_copy(update={"model_id": "nope"}),))
+
+
+def _bad_cfg(p):
+    return _with(p, results=(p.results[0].model_copy(update={"configuration_id": "nope"}),))
+
+
+def _bad_bench(p):
+    return _with(p, results=(p.results[0].model_copy(update={"benchmark_id": "nope"}),))
+
+
+def _dup_result(p):
+    return _with(p, results=p.results * 2)
+
+
+def _range(p):
+    return _with(p, results=(p.results[0].model_copy(update={"value": 101.0}),))
+
+
+def _late(p):
+    return _with(p, results=(p.results[0].model_copy(update={"run_at": date(2026, 12, 6)}),))
+
+
+@pytest.mark.parametrize(
+    ("name", "mutate", "message"),
+    [
+        ("duplicate config", _dup_config, "duplicate run configuration ID"),
+        ("unknown model", _bad_model, "references unknown model"),
+        ("unknown configuration", _bad_cfg, "references unknown run configuration"),
+        ("unknown benchmark", _bad_bench, "references unknown benchmark"),
+        ("duplicate result", _dup_result, "more than one result"),
+        ("out of range", _range, "outside benchmark range"),
+        ("run after update", _late, "run after private catalog update date"),
+    ],
+)
+def test_rejects_invalid_private_catalog(name, mutate, message):
+    public = make_valid_catalog()
+    with pytest.raises(ValueError, match=message):
+        validate_private_catalog(mutate(_private(public)), public)
+
+
+def test_reports_every_violation_at_once():
+    public = make_valid_catalog()
+    private = _range(_bad_model(_private(public)))
+    with pytest.raises(ValueError) as error:
+        validate_private_catalog(private, public)
+    assert "references unknown model" in str(error.value)
+    assert "outside benchmark range" in str(error.value)

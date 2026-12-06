@@ -17,3 +17,13 @@ def test_model_benchmarks_returns_normalized_global_catalog(client, auth_headers
     assert payload["scores"]
     assert all(model["display_name"] for model in payload["models"])
     assert all(score["source"]["url"].startswith("https://") for score in payload["scores"])
+
+
+def test_private_benchmarks_requires_login(client):
+    assert client.get("/api/model-benchmarks/private").status_code == 401
+
+
+def test_private_benchmarks_returns_shipped_catalog(client, auth_headers):
+    payload = client.get("/api/model-benchmarks/private", headers=auth_headers).json()
+    assert payload["configurations"] == [] and payload["results"] == []
+    assert payload["last_updated_at"]

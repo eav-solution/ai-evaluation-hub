@@ -5,6 +5,7 @@ from app.model_benchmarks.types import (
     ModelBenchmarkCatalog,
     ModelPricing,
     ModelTier,
+    PrivateBenchmarkCatalog,
     PriceState,
     SourceReference,
     TokenPrice,
@@ -304,3 +305,43 @@ def _validate_non_empty_collection(label: str, values: tuple[str, ...]) -> None:
         raise ValueError(f"{label} must not be empty")
     for value in values:
         _validate_non_empty(label, value)
+
+
+def validate_private_catalog(
+    private: PrivateBenchmarkCatalog, public: ModelBenchmarkCatalog
+) -> None:
+    """Raise one ValueError listing every private-catalog violation."""
+    errors: list[str] = []
+    model_ids = {model.id for model in public.models}
+    benchmarks = {benchmark.id: benchmark for benchmark in public.benchmarks}
+    config_ids: set[str] = set()
+    for config in private.configurations:
+        if config.id in config_ids:
+            errors.append(f"duplicate run configuration ID: {config.id!r}")
+        config_ids.add(config.id)
+        if config.model_id not in model_ids:
+            errors.append(
+                f"run configuration {config.id!r} references unknown model {config.model_id!r}"
+            )
+    seen: set[tuple[str, str]] = set()
+    for result in private.results:
+        key = (result.configuration_id, result.benchmark_id)
+        name = f"result for configuration {key[0]!r} on benchmark {key[1]!r}"
+        if key in seen:
+            errors.append(f"{name} has more than one result")
+        seen.add(key)
+        if result.configuration_id not in config_ids:
+            errors.append(
+                f"{name} references unknown run configuration {result.configuration_id!r}"
+            )
+        benchmark = benchmarks.get(result.benchmark_id)
+        if benchmark is None:
+            errors.append(f"{name} references unknown benchmark {result.benchmark_id!r}")
+        elif not benchmark.minimum <= result.value <= benchmark.maximum:
+            errors.append(
+                f"{name} is outside benchmark range {benchmark.minimum}..{benchmark.maximum}"
+            )
+        if result.run_at > private.last_updated_at:
+            errors.append(f"{name} has run after private catalog update date")
+    if errors:
+        raise ValueError("\n".join(errors))
