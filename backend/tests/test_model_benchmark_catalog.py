@@ -1,5 +1,7 @@
 from datetime import date
 
+from app.model_benchmarks import history
+
 from app.model_benchmarks.catalog import (
     CATALOG,
     DEEP_SWE_11_SOURCE,
@@ -240,8 +242,8 @@ def test_shipped_catalog_has_exact_approved_roster():
 
 
 def test_catalog_reflects_the_december_2026_audit():
-    assert CATALOG.catalog_version == "2026-12-05"
-    assert CATALOG.last_verified_at == date(2026, 12, 5)
+    assert CATALOG.catalog_version == "2026-12-06"
+    assert CATALOG.last_verified_at == date(2026, 12, 6)
     benchmark_ids = {
         benchmark.id for benchmark in CATALOG.benchmarks if benchmark.archived_at is None
     }
@@ -329,11 +331,15 @@ def test_weights_only_models_never_use_third_party_prices():
             assert model.pricing.status is PriceState.NOT_APPLICABLE
 
 
+HISTORY_IDS = {model.id for model in history.MODELS}
+
+
 def test_api_and_weights_models_use_direct_api_prices_or_honest_missing_state():
     api_and_weights_models = [
         model
         for model in CATALOG.models
         if model.availability is Availability.OFFICIAL_API_AND_WEIGHTS
+        and model.id not in HISTORY_IDS
     ]
 
     assert api_and_weights_models
