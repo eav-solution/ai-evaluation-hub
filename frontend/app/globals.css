@@ -457,3 +457,6 @@ button.metric-info-close { position: absolute; top: 15px; right: 16px; width: 30
   .reasoning-benchmark-matrix table { min-width: 680px; }
   .reasoning-benchmark-matrix tbody th { min-width: 205px; }
 }
+.private-benchmark-delta { display: block; color: var(--muted); font-size: 11.5px; }
+.private-benchmark-delta.favorable { color: #1a7f45; }
+.private-benchmark-delta.unfavorable { color: #b3261e; }
