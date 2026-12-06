@@ -285,3 +285,25 @@ export const archivedCatalog: ModelBenchmarkCatalogPayload = {
     {model_id: "gpt-old-frontier", benchmark_id: "old-bench", value: 40, setup: [], source: verifiedSource},
   ],
 };
+
+const historyModel = (id: string, name: string, releaseDate: string, providerId = "openai") => ({
+  ...archivedModel(id, name, releaseDate, "frontier"),
+  provider_id: providerId,
+});
+
+/** The archived catalog plus history models in 2023 and 2024 and a history-only provider. */
+export const historyCatalog: ModelBenchmarkCatalogPayload = {
+  ...archivedCatalog,
+  providers: [...archivedCatalog.providers, {id: "mistral", display_name: "Mistral AI", website: "https://mistral.ai"}],
+  models: [
+    ...archivedCatalog.models,
+    historyModel("gpt-2023-a", "GPT 2023 A", "2023-03-14"),
+    historyModel("mistral-2023", "Mistral 2023", "2023-09-27", "mistral"),
+    historyModel("gpt-2024", "GPT 2024", "2024-12-31"),
+  ],
+  scores: [
+    ...archivedCatalog.scores,
+    {model_id: "gpt-2023-a", benchmark_id: "old-bench", value: 30, setup: [], source: verifiedSource},
+    {model_id: "mistral-2023", benchmark_id: "mmlu-pro", value: 60, setup: [], source: verifiedSource},
+  ],
+};

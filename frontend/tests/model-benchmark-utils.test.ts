@@ -2,6 +2,9 @@ import {describe, expect, it} from "vitest";
 
 import {
   filterModels,
+  groupByReleaseYear,
+  pickReleaseYear,
+  releaseYear,
   formatContextWindow,
   formatTokenPrice,
   benchmarksWithResults,
@@ -99,5 +102,27 @@ describe("model benchmark utilities", () => {
   it("formats a disclosed context window and shows a dash when it was never disclosed", () => {
     expect(formatContextWindow(128000)).toBe("128,000 tokens");
     expect(formatContextWindow(null)).toBe("—");
+  });
+
+  it("reads the release year from the date string", () => {
+    expect(releaseYear({...catalog.models[0], release_date: "2023-12-31"})).toBe("2023");
+    expect(releaseYear({...catalog.models[0], release_date: "2024-01-01"})).toBe("2024");
+  });
+
+  it("groups models by release year, newest year first, keeping order inside a year", () => {
+    const model = (id: string, release_date: string) => ({...catalog.models[0], id, release_date});
+    const groups = groupByReleaseYear([model("a", "2023-01-01"), model("b", "2025-05-01"), model("c", "2023-09-01")]);
+
+    expect(groups.map((group) => [group.year, group.models.map((m) => m.id)])).toEqual([
+      ["2025", ["b"]],
+      ["2023", ["a", "c"]],
+    ]);
+  });
+
+  it("picks the selected year when present, else the newest, and keeps All", () => {
+    expect(pickReleaseYear("2023", ["2025", "2023"])).toBe("2023");
+    expect(pickReleaseYear("2019", ["2025", "2023"])).toBe("2025");
+    expect(pickReleaseYear("", ["2025", "2023"])).toBe("2025");
+    expect(pickReleaseYear("all", ["2025", "2023"])).toBe("all");
   });
 });

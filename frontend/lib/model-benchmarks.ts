@@ -201,6 +201,28 @@ export function sortByReleaseDateDesc(models: ModelRecord[]): ModelRecord[] {
   );
 }
 
+export function releaseYear(model: ModelRecord): string {
+  return model.release_date.slice(0, 4);
+}
+
+/** Groups by release year, newest year first; models keep their input order inside a year. */
+export function groupByReleaseYear(models: ModelRecord[]): Array<{year: string; models: ModelRecord[]}> {
+  const byYear = new Map<string, ModelRecord[]>();
+  for (const model of models) {
+    const year = releaseYear(model);
+    byYear.set(year, [...(byYear.get(year) ?? []), model]);
+  }
+  return [...byYear.entries()]
+    .sort(([left], [right]) => right.localeCompare(left))
+    .map(([year, yearModels]) => ({year, models: yearModels}));
+}
+
+/** "all" stays "all"; a year no longer present (or none chosen) falls back to the newest one. */
+export function pickReleaseYear(selected: string, years: string[]): string {
+  if (selected === "all") return "all";
+  return years.includes(selected) ? selected : years[0];
+}
+
 export function benchmarksWithResults(
   benchmarks: BenchmarkDefinition[],
   pairs: Array<{modelId: string; benchmarkId: string}>,
