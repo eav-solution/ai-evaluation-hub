@@ -5,6 +5,7 @@ import type {ReactNode} from "react";
 
 import {
   formatTokenPrice,
+  isArchived,
   isReviewNeeded,
   type BenchmarkDefinition,
   type BenchmarkScore,
@@ -90,13 +91,13 @@ function ScoreDetails({selection}: {selection: Extract<DetailSelection, {kind: "
           ["Dataset and edition", benchmark.dataset_edition],
           ["Setup variant", benchmark.setup_variant],
           ["Score", `${score.value} ${benchmark.unit}`],
-          ["Model verified", <VerifiedDate date={model.verified_at} />],
+          ["Model verified", <VerifiedDate date={model.verified_at} archived={isArchived(model)} />],
         ]} />
       </DetailSection>
       <DetailSection heading="Disclosed setup">
         {score.setup.length === 0 ? <p>Not reported</p> : <DetailList rows={score.setup.map(({label, value}) => [label, value])} />}
       </DetailSection>
-      <SourceDetails heading="Source provenance" source={score.source} />
+      <SourceDetails heading="Source provenance" source={score.source} archived={isArchived(model)} />
     </div>
   );
 }
@@ -122,10 +123,10 @@ function ModelDetails({selection}: {selection: Extract<DetailSelection, {kind: "
           ["Output modalities", formatModalities(model.output_modalities)],
           ["Weights", formatWeights(model.weights_status)],
           ["Availability", formatAvailability(model.availability)],
-          ["Model verified", <VerifiedDate date={model.verified_at} />],
+          ["Model verified", <VerifiedDate date={model.verified_at} archived={isArchived(model)} />],
         ]} />
       </DetailSection>
-      <SourceDetails heading="Specification source" source={model.specification_source} />
+      <SourceDetails heading="Specification source" source={model.specification_source} archived={isArchived(model)} />
       <DetailSection heading="Pricing">
         <p><strong>Pricing status:</strong> {formatPricingStatus(model.pricing.status)}</p>
         {model.pricing.bands.length === 0 ? <p>{formatPricingStatus(model.pricing.status)}</p> : model.pricing.bands.map((band) => (
@@ -140,14 +141,14 @@ function ModelDetails({selection}: {selection: Extract<DetailSelection, {kind: "
           </section>
         ))}
       </DetailSection>
-      <SourceDetails heading="Official pricing source" source={model.pricing.source} />
+      <SourceDetails heading="Official pricing source" source={model.pricing.source} archived={isArchived(model)} />
       {(conversionDetails.length > 0 || model.pricing.exchange_rate_source) && (
         <DetailSection heading="Conversion details">
           {conversionDetails.length > 0 && <DetailList rows={conversionDetails.map(([bandLabel, priceLabel, price]) => [
             `${bandLabel} ${priceLabel}`,
             `${price.source_amount_per_million} ${price.source_currency} / 1M tokens`,
           ])} />}
-          {model.pricing.exchange_rate_source && <SourceDetails heading="Exchange-rate source" source={model.pricing.exchange_rate_source} />}
+          {model.pricing.exchange_rate_source && <SourceDetails heading="Exchange-rate source" source={model.pricing.exchange_rate_source} archived={isArchived(model)} />}
         </DetailSection>
       )}
       {model.pricing.note && <DetailSection heading="Notes"><p>{model.pricing.note}</p></DetailSection>}
@@ -172,14 +173,14 @@ function DetailList({rows}: {rows: Array<[string, ReactNode]>}) {
   );
 }
 
-function SourceDetails({heading, source}: {heading: string; source: SourceReference}) {
+function SourceDetails({heading, source, archived}: {heading: string; source: SourceReference; archived: boolean}) {
   return (
     <DetailSection heading={heading}>
       <DetailList rows={[
         ["Source", <ExternalSourceLink source={source} />],
         ["Publisher", source.publisher],
         ...(source.published_at ? [["Published", source.published_at] as [string, ReactNode]] : []),
-        ["Verified", <VerifiedDate date={source.verified_at} />],
+        ["Verified", <VerifiedDate date={source.verified_at} archived={archived} />],
       ]} />
     </DetailSection>
   );
@@ -189,8 +190,8 @@ function ExternalSourceLink({source}: {source: SourceReference}) {
   return <a href={source.url} target="_blank" rel="noreferrer noopener">{source.title}</a>;
 }
 
-function VerifiedDate({date}: {date: string}) {
-  return <>{date}{isReviewNeeded(date) && <span className="benchmark-review-needed">Review needed</span>}</>;
+function VerifiedDate({date, archived}: {date: string; archived: boolean}) {
+  return <>{date}{!archived && isReviewNeeded(date) && <span className="benchmark-review-needed">Review needed</span>}</>;
 }
 
 function PriceValue({price}: {price: TokenPrice}) {

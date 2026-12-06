@@ -17,7 +17,7 @@ function renderMatrix(view: BenchmarkView, sort: MatrixSort = null) {
       view={view}
       models={catalog.models}
       providers={catalog.providers}
-      benchmarks={catalog.benchmarks}
+      benchmarks={catalog.benchmarks.filter((benchmark) => benchmark.track === view)}
       scores={catalog.scores}
       sort={sort}
       onSort={onSort}

@@ -9,7 +9,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 import {ModelBenchmarkCatalog} from "@/components/ModelBenchmarkCatalog";
 import {api} from "@/lib/api";
 import type {ModelBenchmarkCatalogPayload} from "@/lib/model-benchmarks";
-import {catalog} from "./model-benchmark-fixture";
+import {archivedCatalog, catalog} from "./model-benchmark-fixture";
 
 vi.mock("@/lib/api", () => ({api: vi.fn()}));
 
@@ -258,6 +258,83 @@ describe("ModelBenchmarkCatalog", () => {
     expect(await screen.findByText("GPT Test Frontier")).toBeInTheDocument();
     expect(api).toHaveBeenCalledTimes(2);
     expect(screen.queryByText(/overall (score|rank)/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("Older models card", () => {
+  beforeEach(() => {
+    vi.mocked(api).mockResolvedValue(archivedCatalog);
+  });
+
+  const older = () => screen.getByRole("region", {name: "Older models"});
+
+  it("moves archived models out of the tier cards into a card that follows them, newest release first", async () => {
+    render(<ModelBenchmarkCatalog />);
+    await screen.findByText("GPT Test Frontier");
+
+    for (const tier of ["Frontier", "Mid-range", "Lite"]) {
+      const region = screen.getByRole("region", {name: `${tier} models`});
+      expect(within(region).queryByText(/GPT Old/)).not.toBeInTheDocument();
+      expect(region.compareDocumentPosition(older()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(modelOrder(older())).toEqual(["GPT Old Frontier", "GPT Old Lite"]);
+    expect(within(older()).getByText("Released 2025-09-01")).toBeInTheDocument();
+    expect(within(older()).getByText("Frontier")).toBeInTheDocument();
+  });
+
+  it("shows the archived benchmark only in the older card, and only benchmarks with archived scores", async () => {
+    render(<ModelBenchmarkCatalog />);
+    await screen.findByText("GPT Test Frontier");
+
+    expect(within(older()).getByText("Archived")).toHaveClass("benchmark-archived-marker");
+    expect(within(older()).getByRole("button", {name: "Sort by Old Bench"})).toBeInTheDocument();
+    expect(within(older()).getByRole("button", {name: "Sort by MMLU-Pro"})).toBeInTheDocument();
+    expect(within(older()).queryByRole("button", {name: "Sort by SWE-bench Pro"})).not.toBeInTheDocument();
+    expect(within(screen.getByRole("region", {name: "Frontier models"})).queryByRole("button", {name: "Sort by Old Bench"}))
+      .not.toBeInTheDocument();
+  });
+
+  it("hides the card when filters match no archived model", async () => {
+    const user = userEvent.setup();
+    render(<ModelBenchmarkCatalog />);
+    await screen.findByText("GPT Test Frontier");
+
+    await user.selectOptions(screen.getByLabelText("Provider"), "anthropic");
+
+    expect(screen.queryByRole("region", {name: "Older models"})).not.toBeInTheDocument();
+    expect(screen.queryByText(/No Older models/)).not.toBeInTheDocument();
+  });
+
+  it("sorts by a benchmark inside the older card", async () => {
+    const user = userEvent.setup();
+    render(<ModelBenchmarkCatalog />);
+    await screen.findByText("GPT Test Frontier");
+
+    await user.click(within(older()).getByRole("button", {name: "Sort by MMLU-Pro"}));
+    expect(modelOrder(older())).toEqual(["GPT Old Frontier", "GPT Old Lite"]);
+    await user.click(within(older()).getByRole("button", {name: "Sort by MMLU-Pro"}));
+    expect(modelOrder(older())).toEqual(["GPT Old Lite", "GPT Old Frontier"]);
+  });
+
+  it("lists archived models in Specs & Pricing", async () => {
+    const user = userEvent.setup();
+    render(<ModelBenchmarkCatalog />);
+    await screen.findByText("GPT Test Frontier");
+
+    await user.click(screen.getByRole("button", {name: "Specs & Pricing"}));
+
+    expect(modelOrder(older())).toEqual(["GPT Old Frontier", "GPT Old Lite"]);
+    expect(within(older()).getByRole("columnheader", {name: "Context window"})).toBeInTheDocument();
+  });
+
+  it("does not flag archived model records as needing review", async () => {
+    const user = userEvent.setup();
+    render(<ModelBenchmarkCatalog />);
+    await screen.findByText("GPT Test Frontier");
+
+    await user.click(screen.getByRole("button", {name: "View details for GPT Old Lite"}));
+
+    expect(within(screen.getByRole("complementary", {name: "Benchmark details"})).queryByText("Review needed")).not.toBeInTheDocument();
   });
 });
 

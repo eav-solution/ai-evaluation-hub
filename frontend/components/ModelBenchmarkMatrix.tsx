@@ -6,6 +6,7 @@ import {BenchmarkInfoButton} from "@/components/BenchmarkInfoModal";
 import type {DetailSelection} from "@/components/ModelBenchmarkDetails";
 import {
   formatTokenPrice,
+  isArchived,
   type BenchmarkDefinition,
   type BenchmarkScore,
   type BenchmarkView,
@@ -42,7 +43,6 @@ export function ModelBenchmarkMatrix({
 }): ReactNode {
   const providerById = new Map(providers.map((provider) => [provider.id, provider]));
   const scoreByKey = new Map(scores.map((score) => [`${score.model_id}:${score.benchmark_id}`, score]));
-  const trackBenchmarks = view === "specs" ? [] : benchmarks.filter((benchmark) => benchmark.track === view);
 
   return (
     <div className="model-benchmark-matrix">
@@ -50,7 +50,7 @@ export function ModelBenchmarkMatrix({
         <thead>
           <tr>
             <th scope="col">Model</th>
-            {view === "specs" ? <SpecificationHeaders /> : trackBenchmarks.map((benchmark) => (
+            {view === "specs" ? <SpecificationHeaders /> : benchmarks.map((benchmark) => (
               <BenchmarkHeader
                 key={benchmark.id}
                 benchmark={benchmark}
@@ -77,10 +77,11 @@ export function ModelBenchmarkMatrix({
                   </button>
                   <span>{provider.display_name}</span>
                   <span>{formatTier(model.tier)}</span>
+                  {isArchived(model) && <span>Released {model.release_date}</span>}
                   <span>{formatWeights(model.weights_status)}</span>
                   {model.pricing.bands.length > 1 && <span>Additional pricing bands available</span>}
                 </th>
-                {view === "specs" ? <SpecificationCells model={model} /> : trackBenchmarks.map((benchmark) => {
+                {view === "specs" ? <SpecificationCells model={model} /> : benchmarks.map((benchmark) => {
                   const score = scoreByKey.get(`${model.id}:${benchmark.id}`);
                   return (
                     <td key={benchmark.id}>
@@ -127,6 +128,7 @@ function BenchmarkHeader({
   return (
     <th scope="col" aria-sort={ariaSort}>
       <span>{benchmark.display_name}</span>
+      {isArchived(benchmark) && <span className="benchmark-archived-marker">Archived</span>}
       <button
         type="button"
         className="model-benchmark-sort-button"

@@ -8,11 +8,15 @@ import {ModelBenchmarkDetails, type DetailSelection} from "@/components/ModelBen
 import {ModelBenchmarkMatrix, type MatrixSort} from "@/components/ModelBenchmarkMatrix";
 import {api} from "@/lib/api";
 import {
+  benchmarksWithResults,
   filterModels,
+  isArchived,
   isReviewNeeded,
+  sortByReleaseDateDesc,
   sortModelsByScore,
   type BenchmarkDefinition,
   type BenchmarkView,
+  type ModelRecord,
   type ModelBenchmarkCatalogPayload,
   type ModelFilters,
 } from "@/lib/model-benchmarks";
@@ -73,14 +77,18 @@ export function ModelBenchmarkCatalog(): ReactNode {
   }, [loadCatalog]);
 
   const models = useMemo(() => {
-    if (!catalog) return [];
+    if (!catalog) return {current: [], older: []};
 
     const filtered = filterModels(catalog.models, {...filters, tier: "all"});
-    if (view === "specs") {
-      return [...filtered].sort((left, right) => left.display_name.localeCompare(right.display_name));
-    }
-    if (!sort) return filtered;
-    return sortModelsByScore(filtered, catalog.scores, sort.benchmarkId, sort.order);
+    const order = (list: ModelRecord[], defaultOrder: (list: ModelRecord[]) => ModelRecord[]) => {
+      if (view !== "specs" && sort) return sortModelsByScore(list, catalog.scores, sort.benchmarkId, sort.order);
+      return defaultOrder(list);
+    };
+    const byName = (list: ModelRecord[]) => [...list].sort((a, b) => a.display_name.localeCompare(b.display_name));
+    return {
+      current: order(filtered.filter((model) => !isArchived(model)), view === "specs" ? byName : (list) => list),
+      older: order(filtered.filter(isArchived), sortByReleaseDateDesc),
+    };
   }, [catalog, filters, sort, view]);
 
   function selectView(nextView: BenchmarkView) {
@@ -118,6 +126,18 @@ export function ModelBenchmarkCatalog(): ReactNode {
   }
 
   if (!catalog) return null;
+
+  const tierBenchmarks = view === "specs"
+    ? []
+    : catalog.benchmarks.filter((benchmark) => benchmark.track === view && !isArchived(benchmark));
+  const olderBenchmarks = view === "specs"
+    ? []
+    : benchmarksWithResults(
+      catalog.benchmarks,
+      catalog.scores.map((score) => ({modelId: score.model_id, benchmarkId: score.benchmark_id})),
+      new Set(models.older.map((model) => model.id)),
+      view,
+    );
 
   return (
     <section className="model-benchmark-catalog" aria-label="Model benchmarks">
@@ -163,7 +183,7 @@ export function ModelBenchmarkCatalog(): ReactNode {
 
       <div className="model-benchmark-tier-sections">
         {tierSections.map((tier) => {
-          const tierModels = models.filter((model) => model.tier === tier.id);
+          const tierModels = models.current.filter((model) => model.tier === tier.id);
           return (
             <section
               key={tier.id}
@@ -180,7 +200,7 @@ export function ModelBenchmarkCatalog(): ReactNode {
                   view={view}
                   models={tierModels}
                   providers={catalog.providers}
-                  benchmarks={catalog.benchmarks}
+                  benchmarks={tierBenchmarks}
                   scores={catalog.scores}
                   sort={sort}
                   onSort={updateSort}
@@ -192,6 +212,23 @@ export function ModelBenchmarkCatalog(): ReactNode {
             </section>
           );
         })}
+        {models.older.length > 0 && (
+          <section className="model-benchmark-tier-section" aria-label="Older models">
+            <h2>Older models</h2>
+            <ModelBenchmarkMatrix
+              view={view}
+              models={models.older}
+              providers={catalog.providers}
+              benchmarks={olderBenchmarks}
+              scores={catalog.scores}
+              sort={sort}
+              onSort={updateSort}
+              onOpenInfo={setInfoBenchmark}
+              onSelectScore={setDetailSelection}
+              onSelectModel={setDetailSelection}
+            />
+          </section>
+        )}
       </div>
       <ModelBenchmarkDetails selection={detailSelection} onClose={() => setDetailSelection(null)} />
       <BenchmarkInfoModal benchmark={infoBenchmark} onClose={() => setInfoBenchmark(null)} />

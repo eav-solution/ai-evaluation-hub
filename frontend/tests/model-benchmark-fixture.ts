@@ -253,3 +253,35 @@ export const catalog: ModelBenchmarkCatalogPayload = {
     },
   ],
 };
+
+const archivedAt = "2026-12-01T00:00:00Z";
+const archivedModel = (id: string, name: string, releaseDate: string, tier: "frontier" | "lite") => ({
+  ...catalog.models[0],
+  id,
+  display_name: name,
+  api_model_id: id,
+  tier,
+  release_date: releaseDate,
+  verified_at: "2026-01-01",
+  archived_at: archivedAt,
+});
+
+/** The shared catalog plus two archived models, one archived benchmark and an unscored benchmark. */
+export const archivedCatalog: ModelBenchmarkCatalogPayload = {
+  ...catalog,
+  models: [
+    ...catalog.models,
+    archivedModel("gpt-old-lite", "GPT Old Lite", "2025-03-01", "lite"),
+    archivedModel("gpt-old-frontier", "GPT Old Frontier", "2025-09-01", "frontier"),
+  ],
+  benchmarks: [
+    ...catalog.benchmarks,
+    {...catalog.benchmarks[0], id: "old-bench", display_name: "Old Bench", archived_at: archivedAt},
+  ],
+  scores: [
+    ...catalog.scores,
+    {model_id: "gpt-old-lite", benchmark_id: "mmlu-pro", value: 50, setup: [], source: verifiedSource},
+    {model_id: "gpt-old-frontier", benchmark_id: "mmlu-pro", value: 70, setup: [], source: verifiedSource},
+    {model_id: "gpt-old-frontier", benchmark_id: "old-bench", value: 40, setup: [], source: verifiedSource},
+  ],
+};
