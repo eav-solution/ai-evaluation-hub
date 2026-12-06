@@ -76,6 +76,79 @@ CANONICAL_SCORE_VALUES = {
     ("kimi-k3", "mmmu-pro-tools"): 83.4,
 }
 
+CURRENT_MODEL_IDS = frozenset(
+    {
+        "claude-fable-5-2",
+        "claude-haiku-5-5",
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+        "deepseek-v3-2",
+        "deepseek-v4-1-flash",
+        "deepseek-v4-pro",
+        "gemini-4-carbon",
+        "gemini-4-hydrogen",
+        "gemini-4-neon",
+        "glm-5-3",
+        "glm-5-3-flash",
+        "glm-5-4",
+        "gpt-6-2-astra",
+        "gpt-6-2-sol",
+        "gpt-6-luna",
+        "grok-4-20-multi-agent",
+        "grok-4-6",
+        "grok-4-7",
+        "kimi-k2-6",
+        "kimi-k3",
+        "kimi-k3-1-pro",
+        "minimax-m3",
+        "minimax-m3-1-flash",
+        "minimax-m4",
+        "muse-ember",
+        "muse-spark-1-3",
+        "muse-wonder",
+        "qwen3-7-plus",
+        "qwen3-8-27b",
+        "qwen3-8-flash",
+        "qwen4-35b-a3b",
+        "qwen4-max",
+    }
+)
+
+RESTORED_MODEL_IDS = frozenset(
+    {
+        "claude-haiku-4-5",
+        "claude-opus-4-8",
+        "claude-sonnet-5",
+        "deepseek-v4-flash",
+        "gemini-3-1-flash-lite",
+        "gemini-3-1-pro",
+        "gemini-3-5-flash",
+        "glm-4-5-air",
+        "glm-5-1",
+        "glm-5-2",
+        "gpt-5-6-luna",
+        "gpt-5-6-sol",
+        "gpt-5-6-terra",
+        "grok-4-3",
+        "grok-4-5",
+        "kimi-k2-5",
+        "kimi-k2-7-code",
+        "llama-3-2-3b-instruct",
+        "llama-4-maverick",
+        "llama-4-scout",
+        "minimax-m2-5",
+        "minimax-m2-7",
+        "qwen3-6-flash",
+        "qwen3-6-plus",
+        "qwen3-7-max",
+    }
+)
+RENAMED = {
+    "deep-swe-1-1-openai-release-table": "deep-swe-1-1",
+    "swe-bench-verified-anthropic-scaffold": "swe-bench-verified",
+}
+
+
 CURRENT_ROSTER = {
     "openai": ("gpt-6-2-astra", "gpt-6-2-sol", "gpt-6-luna"),
     "anthropic": (
@@ -137,6 +210,7 @@ def test_canonical_metric_scores_preserve_values_sources_and_setups():
         (score.model_id, score.benchmark_id): score
         for score in CATALOG.scores
         if score.benchmark_id in CANONICAL_BENCHMARKS
+        and score.model_id in CURRENT_MODEL_IDS
     }
 
     assert {key: score.value for key, score in scores.items()} == CANONICAL_SCORE_VALUES
@@ -151,7 +225,7 @@ def test_shipped_catalog_has_exact_approved_roster():
     validate_catalog(CATALOG)
 
     assert {provider.id for provider in CATALOG.providers} == APPROVED_PROVIDER_IDS
-    assert len(CATALOG.models) == 33
+    assert len([m for m in CATALOG.models if m.archived_at is None]) == 33
     tier_order = (ModelTier.FRONTIER, ModelTier.MID_RANGE, ModelTier.LITE)
     for provider_id, tier_ids in CURRENT_ROSTER.items():
         expected = {
@@ -160,7 +234,7 @@ def test_shipped_catalog_has_exact_approved_roster():
         }
         actual: dict[ModelTier, set[str]] = {}
         for model in CATALOG.models:
-            if model.provider_id == provider_id:
+            if model.provider_id == provider_id and model.archived_at is None:
                 actual.setdefault(model.tier, set()).add(model.id)
         assert actual == expected
 
@@ -168,7 +242,9 @@ def test_shipped_catalog_has_exact_approved_roster():
 def test_catalog_reflects_the_december_2026_audit():
     assert CATALOG.catalog_version == "2026-12-05"
     assert CATALOG.last_verified_at == date(2026, 12, 5)
-    benchmark_ids = {benchmark.id for benchmark in CATALOG.benchmarks}
+    benchmark_ids = {
+        benchmark.id for benchmark in CATALOG.benchmarks if benchmark.archived_at is None
+    }
     assert not {"deep-swe-1-0", "swe-bench-verified-anthropic-scaffold"} & benchmark_ids
 
 
@@ -316,7 +392,7 @@ def test_openai_scores_come_from_the_system_card_and_launch_post():
     scores = {
         (score.model_id, score.benchmark_id): score
         for score in CATALOG.scores
-        if score.model_id.startswith("gpt-")
+        if score.model_id.startswith("gpt-") and score.model_id in CURRENT_MODEL_IDS
     }
 
     assert {key: score.value for key, score in scores.items()} == {
@@ -337,7 +413,7 @@ def test_deep_swe_1_1_is_a_shared_column_with_per_score_disclosure():
     scores = {
         score.model_id: score
         for score in CATALOG.scores
-        if score.benchmark_id == "deep-swe-1-1"
+        if score.benchmark_id == "deep-swe-1-1" and score.model_id in CURRENT_MODEL_IDS
     }
 
     assert benchmark.track is BenchmarkTrack.TEXT_CODE
@@ -560,3 +636,25 @@ def test_minimax_rows_track_m4_and_m3_1_flash():
     assert {Modality.TEXT, Modality.IMAGE, Modality.VIDEO} <= set(m3.input_modalities)
     assert m3.availability is Availability.OFFICIAL_API_AND_WEIGHTS
     assert _band_prices("minimax-m3") == [(0.3, 0.06, 1.2), (0.6, 0.12, 2.4)]
+
+
+def test_refresh_removals_are_restored_as_archived():
+    models = {m.id: m for m in CATALOG.models}
+    assert RESTORED_MODEL_IDS <= models.keys()
+    assert all(models[i].archived_at == date(2026, 12, 5) for i in RESTORED_MODEL_IDS)
+    deep_swe_1_0 = next(b for b in CATALOG.benchmarks if b.id == "deep-swe-1-0")
+    assert deep_swe_1_0.archived_at == date(2026, 12, 5)
+    assert not {b.id for b in CATALOG.benchmarks} & RENAMED.keys()
+
+
+def test_renamed_variant_scores_moved_to_shared_columns():
+    scores = {(s.model_id, s.benchmark_id): s for s in CATALOG.scores}
+    assert scores[("claude-haiku-4-5", "swe-bench-verified")].value == 73.3
+    assert scores[("gpt-5-6-luna", "deep-swe-1-1")].value == 67.2
+    assert scores[("gpt-5-6-sol", "deep-swe-1-1")].value == 72.7
+    assert scores[("gpt-5-6-terra", "deep-swe-1-1")].value == 69.6
+
+
+def test_current_lineup_is_unchanged_by_the_restore():
+    current = {m.id for m in CATALOG.models if m.archived_at is None}
+    assert current == CURRENT_MODEL_IDS
