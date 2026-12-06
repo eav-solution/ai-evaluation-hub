@@ -4,6 +4,7 @@ import pytest
 
 from app.model_benchmarks.types import (
     Availability,
+    ModelRecord,
     PriceState,
     PricingBand,
     TokenPrice,
@@ -547,7 +548,10 @@ def test_rejects_non_usd_conversion_without_exchange_rate_source():
 def _with_archived(catalog, archived_at, model_id="openai-lite", extra=False):
     lite = next(m for m in catalog.models if m.id == model_id)
     if extra:
-        old = lite.model_copy(update={"id": f"{model_id}-old", "archived_at": archived_at})
+        # model_validate (not model_copy) so the field is checked against the real schema
+        old = ModelRecord.model_validate(
+            {**lite.model_dump(), "id": f"{model_id}-old", "archived_at": archived_at}
+        )
         return catalog.model_copy(update={"models": (*catalog.models, old)})
     old = lite.model_copy(update={"archived_at": archived_at})
     return _replace_model(catalog, catalog.models.index(lite), old)
