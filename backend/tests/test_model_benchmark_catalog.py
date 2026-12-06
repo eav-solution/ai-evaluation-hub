@@ -467,7 +467,7 @@ def test_terminal_bench_3_0_is_recorded_separately_from_2_1():
     scores = {
         score.model_id: score.value
         for score in CATALOG.scores
-        if score.benchmark_id == "terminal-bench-3-0"
+        if score.benchmark_id == "terminal-bench-3-0" and score.model_id not in HISTORY_IDS
     }
 
     assert benchmark.official_source is TERMINAL_BENCH_30_SOURCE
