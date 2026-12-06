@@ -1,16 +1,11 @@
-import {ModelBenchmarkCatalog} from "@/components/ModelBenchmarkCatalog";
+import {Suspense} from "react";
+
+import {ModelBenchmarkTabs} from "@/components/ModelBenchmarkTabs";
 
 export default function ModelBenchmarksPage() {
   return (
-    <div className="stack">
-      <header className="page-header">
-        <div>
-          <p className="eyebrow">Provider-reported evidence</p>
-          <h1>Model benchmarks</h1>
-          <p className="muted">Compare one public benchmark at a time, with source and setup details.</p>
-        </div>
-      </header>
-      <ModelBenchmarkCatalog />
-    </div>
+    <Suspense fallback={null}>
+      <ModelBenchmarkTabs />
+    </Suspense>
   );
 }
