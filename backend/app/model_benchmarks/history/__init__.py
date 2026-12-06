@@ -8,10 +8,10 @@ module to `STAGES` below.
 
 from datetime import date
 
-from app.model_benchmarks.history import benchmarks, openai, openai_2025, xai
+from app.model_benchmarks.history import benchmarks, minimax, openai, openai_2025, xai
 from app.model_benchmarks.types import BenchmarkDefinition, BenchmarkScore, ModelRecord
 
-STAGES = (xai, openai, openai_2025)
+STAGES = (xai, openai, openai_2025, minimax)
 
 STAGE_DATES: tuple[date, ...] = tuple(stage.STAGE_DATE for stage in STAGES)
 MODELS: tuple[ModelRecord, ...] = tuple(m for stage in STAGES for m in stage.MODELS)

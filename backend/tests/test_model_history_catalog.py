@@ -9,6 +9,24 @@ STAGE_DATE = date(2026, 12, 6)
 
 # Pinned per stage so a dropped or renamed history record fails loudly.
 HISTORY_MODEL_IDS = {
+    "minimax": {
+        "abab6-5",
+        "abab6-5s",
+        "abab7-preview",
+        "minimax-m1",
+        "minimax-m1-40k",
+        "minimax-m1-80k",
+        "minimax-m2",
+        "minimax-m2-1",
+        "minimax-m2-5-highspeed",
+        "minimax-m2-7-highspeed",
+        "minimax-m2-her",
+        "minimax-text-01",
+        "minimax-vl-01",
+        "synlogic-32b",
+        "synlogic-7b",
+        "synlogic-mix-3-32b",
+    },
     "openai": {
         "babbage-002",
         "computer-use-preview-2025-03-11",
