@@ -9,6 +9,32 @@ STAGE_DATE = date(2026, 12, 6)
 
 # Pinned per stage so a dropped or renamed history record fails loudly.
 HISTORY_MODEL_IDS = {
+    "anthropic": {
+        "claude-2-0",
+        "claude-2-1",
+        "claude-3-5-haiku-20241022",
+        "claude-3-5-sonnet-20240620",
+        "claude-3-5-sonnet-20241022",
+        "claude-3-7-sonnet-20250219",
+        "claude-3-haiku-20240307",
+        "claude-3-opus-20240229",
+        "claude-3-sonnet-20240229",
+        "claude-fable-5",
+        "claude-fable-5-1",
+        "claude-instant-1-2",
+        "claude-mythos-5",
+        "claude-mythos-5-1",
+        "claude-mythos-5-2",
+        "claude-opus-4-1-20250805",
+        "claude-opus-4-20250514",
+        "claude-opus-4-5-20251101",
+        "claude-opus-4-6",
+        "claude-opus-4-7",
+        "claude-opus-5",
+        "claude-sonnet-4-20250514",
+        "claude-sonnet-4-5-20250929",
+        "claude-sonnet-4-6",
+    },
     "google": {
         "codegemma-1-1-2b",
         "codegemma-1-1-7b-it",
