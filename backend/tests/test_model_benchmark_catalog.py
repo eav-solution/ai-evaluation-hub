@@ -29,7 +29,7 @@ from app.model_benchmarks.types import (
     PriceState,
     WeightsStatus,
 )
-from app.model_benchmarks.validation import APPROVED_PROVIDER_IDS, validate_catalog
+from app.model_benchmarks.validation import APPROVED_PROVIDER_IDS, HISTORY_ONLY_PROVIDER_IDS, validate_catalog
 
 
 CANONICAL_BENCHMARKS = {
@@ -224,7 +224,7 @@ def test_every_score_discloses_its_setup():
 def test_shipped_catalog_has_exact_approved_roster():
     validate_catalog(CATALOG)
 
-    assert {provider.id for provider in CATALOG.providers} == APPROVED_PROVIDER_IDS
+    assert {provider.id for provider in CATALOG.providers} == APPROVED_PROVIDER_IDS | HISTORY_ONLY_PROVIDER_IDS
     assert len([m for m in CATALOG.models if m.archived_at is None]) == 33
     tier_order = (ModelTier.FRONTIER, ModelTier.MID_RANGE, ModelTier.LITE)
     for provider_id, tier_ids in CURRENT_ROSTER.items():

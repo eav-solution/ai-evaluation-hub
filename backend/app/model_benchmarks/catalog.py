@@ -1047,6 +1047,9 @@ PROVIDERS = (
     ProviderRecord(
         id="minimax", display_name="MiniMax", website="https://www.minimax.io/"
     ),
+    # History-only providers: their models appear only as archived records.
+    ProviderRecord(id="mistral", display_name="Mistral AI", website="https://mistral.ai/"),
+    ProviderRecord(id="cohere", display_name="Cohere", website="https://cohere.com/"),
 )
 
 

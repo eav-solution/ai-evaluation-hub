@@ -25,7 +25,7 @@ def _source(*, url: str = "https://provider.example/model") -> SourceReference:
     )
 
 
-def _model(*, context_window_tokens: int = 128_000) -> ModelRecord:
+def _model(*, context_window_tokens: int | None = 128_000) -> ModelRecord:
     source = _source()
     return ModelRecord(
         id="provider-model",
@@ -77,3 +77,7 @@ def test_model_rejects_non_positive_context_window(context_window_tokens: int):
 def test_reported_price_rejects_negative_amount():
     with pytest.raises(ValidationError):
         TokenPrice(status=PriceState.REPORTED, usd_per_million=-0.01)
+
+
+def test_model_accepts_an_undisclosed_context_window():
+    assert _model(context_window_tokens=None).context_window_tokens is None

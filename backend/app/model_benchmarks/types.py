@@ -111,7 +111,7 @@ class ModelRecord(CatalogRecord):
     tier: ModelTier
     tier_reason: str = Field(min_length=1)
     release_date: date
-    context_window_tokens: int = Field(gt=0)
+    context_window_tokens: int | None = Field(gt=0)
     input_modalities: tuple[Modality, ...]
     output_modalities: tuple[Modality, ...]
     weights_status: WeightsStatus
