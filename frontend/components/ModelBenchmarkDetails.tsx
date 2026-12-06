@@ -32,10 +32,28 @@ export function ModelBenchmarkDetails({
   selection: DetailSelection | null;
   onClose: () => void;
 }): ReactNode {
+  const {headingRef, closeDetails} = useDetailsFocus(selection ? getSelectionKey(selection) : null, onClose);
+
+  if (!selection) return null;
+
+  return (
+    <aside className="model-benchmark-details" aria-labelledby="benchmark-details-title" tabIndex={-1}>
+      <header className="model-benchmark-details-header">
+        <h2 id="benchmark-details-title" ref={headingRef} tabIndex={-1}>Benchmark details</h2>
+        <button type="button" className="benchmark-details-close" onClick={closeDetails} aria-label="Close benchmark details">
+          Close
+        </button>
+      </header>
+      {selection.kind === "score" ? <ScoreDetails selection={selection} /> : <ModelDetails selection={selection} />}
+    </aside>
+  );
+}
+
+/** Moves focus to the panel heading on open and back to the opener on close. */
+export function useDetailsFocus(selectionKey: string | null, onClose: () => void) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const isOpenRef = useRef(false);
-  const selectionKey = selection ? getSelectionKey(selection) : null;
 
   useEffect(() => {
     if (selectionKey !== null) {
@@ -59,19 +77,7 @@ export function ModelBenchmarkDetails({
     }
   }
 
-  if (!selection) return null;
-
-  return (
-    <aside className="model-benchmark-details" aria-labelledby="benchmark-details-title" tabIndex={-1}>
-      <header className="model-benchmark-details-header">
-        <h2 id="benchmark-details-title" ref={headingRef} tabIndex={-1}>Benchmark details</h2>
-        <button type="button" className="benchmark-details-close" onClick={closeDetails} aria-label="Close benchmark details">
-          Close
-        </button>
-      </header>
-      {selection.kind === "score" ? <ScoreDetails selection={selection} /> : <ModelDetails selection={selection} />}
-    </aside>
-  );
+  return {headingRef, closeDetails};
 }
 
 function getSelectionKey(selection: DetailSelection): string {
@@ -156,11 +162,11 @@ function ModelDetails({selection}: {selection: Extract<DetailSelection, {kind: "
   );
 }
 
-function DetailSection({heading, children}: {heading: string; children: ReactNode}) {
+export function DetailSection({heading, children}: {heading: string; children: ReactNode}) {
   return <section className="benchmark-detail-section"><h3>{heading}</h3>{children}</section>;
 }
 
-function DetailList({rows}: {rows: Array<[string, ReactNode]>}) {
+export function DetailList({rows}: {rows: Array<[string, ReactNode]>}) {
   return (
     <dl className="benchmark-detail-list">
       {rows.map(([label, value], index) => (

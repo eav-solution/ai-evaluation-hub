@@ -171,6 +171,16 @@ describe("PrivateBenchmarkCatalog", () => {
     await waitFor(() => expect(within(panel).getByRole("button", {name: "Close benchmark details"})).toBeInTheDocument());
   });
 
+  it("moves focus to the details heading on open and back to the clicked cell on Close", async () => {
+    const user = userEvent.setup();
+    await renderLoaded();
+    const opener = screen.getByRole("button", {name: /SWE-bench Pro result for GPT Test Frontier FP8 vLLM/});
+    await user.click(opener);
+    expect(screen.getByRole("heading", {name: "Benchmark details"})).toHaveFocus();
+    await user.click(screen.getByRole("button", {name: "Close benchmark details"}));
+    expect(opener).toHaveFocus();
+  });
+
   it("opens the benchmark info modal", async () => {
     const user = userEvent.setup();
     await renderLoaded();

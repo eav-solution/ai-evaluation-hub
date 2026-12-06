@@ -4,6 +4,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import type {ReactNode} from "react";
 
 import {BenchmarkInfoButton, BenchmarkInfoModal} from "@/components/BenchmarkInfoModal";
+import {DetailList, DetailSection, useDetailsFocus} from "@/components/ModelBenchmarkDetails";
 import {api} from "@/lib/api";
 import {
   benchmarksWithResults,
@@ -229,39 +230,47 @@ export function PrivateBenchmarkCatalog(): ReactNode {
 }
 
 function PrivateDetails({selection, onClose}: {selection: Selection | null; onClose: () => void}): ReactNode {
+  const key = selection ? `${selection.configuration.id}:${selection.benchmark.id}` : null;
+  const {headingRef, closeDetails} = useDetailsFocus(key, onClose);
   if (!selection) return null;
   const {configuration, model, benchmark, result, publicScore} = selection;
   return (
     <aside className="model-benchmark-details" aria-labelledby="private-details-title" tabIndex={-1}>
       <header className="model-benchmark-details-header">
-        <h2 id="private-details-title">Benchmark details</h2>
-        <button type="button" className="benchmark-details-close" onClick={onClose} aria-label="Close benchmark details">Close</button>
+        <h2 id="private-details-title" ref={headingRef} tabIndex={-1}>Benchmark details</h2>
+        <button type="button" className="benchmark-details-close" onClick={closeDetails} aria-label="Close benchmark details">Close</button>
       </header>
       <div className="benchmark-detail-sections">
-        <Section heading="Configuration" rows={[
-          ["Model", model.display_name],
-          ["Label", configuration.label],
-          ["Precision", configuration.precision],
-          ["Engine", configuration.engine],
-          ["Harness", configuration.harness],
-          ...setupRows(configuration.setup),
-          ...(configuration.notes ? [["Notes", configuration.notes] as [string, ReactNode]] : []),
-        ]} />
-        <Section heading="Private result" rows={[
-          ["Benchmark", benchmark.display_name],
-          ["Score", `${result.value} ${benchmark.unit}`],
-          ["Run at", result.run_at],
-          ...setupRows(result.setup),
-          ...(result.notes ? [["Notes", result.notes] as [string, ReactNode]] : []),
-          ...(result.artifact_url ? [["Artifact", <a href={result.artifact_url} target="_blank" rel="noreferrer noopener">Run artifact</a>] as [string, ReactNode]] : []),
-        ]} />
-        {publicScore && (
-          <Section heading="Public score" rows={[
-            ["Score", `${publicScore.value} ${benchmark.unit}`],
-            ...setupRows(publicScore.setup),
-            ["Source", <a href={publicScore.source.url} target="_blank" rel="noreferrer noopener">{publicScore.source.title}</a>],
-            ["Publisher", publicScore.source.publisher],
+        <DetailSection heading="Configuration">
+          <DetailList rows={[
+            ["Model", model.display_name],
+            ["Label", configuration.label],
+            ["Precision", configuration.precision],
+            ["Engine", configuration.engine],
+            ["Harness", configuration.harness],
+            ...setupRows(configuration.setup),
+            ...(configuration.notes ? [["Notes", configuration.notes] as [string, ReactNode]] : []),
           ]} />
+        </DetailSection>
+        <DetailSection heading="Private result">
+          <DetailList rows={[
+            ["Benchmark", benchmark.display_name],
+            ["Score", `${result.value} ${benchmark.unit}`],
+            ["Run at", result.run_at],
+            ...setupRows(result.setup),
+            ...(result.notes ? [["Notes", result.notes] as [string, ReactNode]] : []),
+            ...(result.artifact_url ? [["Artifact", <a href={result.artifact_url} target="_blank" rel="noreferrer noopener">Run artifact</a>] as [string, ReactNode]] : []),
+          ]} />
+        </DetailSection>
+        {publicScore && (
+          <DetailSection heading="Public score">
+            <DetailList rows={[
+              ["Score", `${publicScore.value} ${benchmark.unit}`],
+              ...setupRows(publicScore.setup),
+              ["Source", <a href={publicScore.source.url} target="_blank" rel="noreferrer noopener">{publicScore.source.title}</a>],
+              ["Publisher", publicScore.source.publisher],
+            ]} />
+          </DetailSection>
         )}
       </div>
     </aside>
@@ -269,16 +278,3 @@ function PrivateDetails({selection, onClose}: {selection: Selection | null; onCl
 }
 
 const setupRows = (setup: SetupDetail[]): Array<[string, ReactNode]> => setup.map(({label, value}) => [label, value]);
-
-function Section({heading, rows}: {heading: string; rows: Array<[string, ReactNode]>}) {
-  return (
-    <section className="benchmark-detail-section">
-      <h3>{heading}</h3>
-      <dl className="benchmark-detail-list">
-        {rows.map(([label, value], index) => (
-          <div key={`${label}-${index}`}><dt>{label}</dt><dd>{value}</dd></div>
-        ))}
-      </dl>
-    </section>
-  );
-}
