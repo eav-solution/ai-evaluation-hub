@@ -658,3 +658,34 @@ def test_renamed_variant_scores_moved_to_shared_columns():
 def test_current_lineup_is_unchanged_by_the_restore():
     current = {m.id for m in CATALOG.models if m.archived_at is None}
     assert current == CURRENT_MODEL_IDS
+
+
+def test_restored_models_cite_sources_as_recorded_in_july():
+    j = date(2026, 7, 13)
+    expected = {
+        "gemini-3-1-pro": (
+            ("Gemini Developer API pricing", "https://ai.google.dev/gemini-api/docs/pricing", None, j),
+            ("Gemini 3.1 Pro model card", "https://deepmind.google/models/model-cards/gemini-3-1-pro/", date(2026, 2, 19), j),
+        ),
+        "grok-4-5": (
+            ("xAI API pricing", "https://docs.x.ai/developers/pricing", None, j),
+            ("Introducing Grok 4.5", "https://x.ai/news/grok-4-5", date(2026, 7, 8), j),
+        ),
+        "qwen3-7-max": (
+            ("Alibaba Cloud Model Studio model pricing and Context Cache", "https://www.alibabacloud.com/help/en/model-studio/model-pricing", date(2026, 7, 8), j),
+            ("Alibaba Cloud Model Studio recommended models", "https://www.alibabacloud.com/help/en/model-studio/models", date(2026, 7, 2), j),
+        ),
+        "glm-5-2": (
+            ("Z.AI API pricing", "https://docs.z.ai/guides/overview/pricing", None, j),
+            ("GLM-5.2: Built for Long-Horizon Tasks", "https://z.ai/blog/glm-5.2", date(2026, 6, 16), j),
+        ),
+    }
+    models = {m.id: m for m in CATALOG.models}
+    for model_id, (pricing, spec) in expected.items():
+        for source, want in (
+            (models[model_id].pricing.source, pricing),
+            (models[model_id].specification_source, spec),
+        ):
+            assert (
+                source.title, str(source.url), source.published_at, source.verified_at
+            ) == want

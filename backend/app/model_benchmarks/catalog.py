@@ -954,6 +954,72 @@ MINIMAX_M25 = _source(
 )
 
 
+# Shared sources as recorded in the July audit; restored records keep citing these.
+ALIBABA_PRICING_JULY = _source(
+    "Alibaba Cloud Model Studio model pricing and Context Cache",
+    "Alibaba Cloud",
+    "alibaba",
+    "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
+    date(2026, 7, 8),
+    verified_at=JULY_AUDIT_AT,
+)
+ANTHROPIC_API_PRICING_JULY = _source(
+    "Claude API model pricing",
+    "Anthropic",
+    "anthropic",
+    "https://platform.claude.com/docs/en/about-claude/pricing",
+    None,
+    verified_at=JULY_AUDIT_AT,
+)
+DEEPSEEK_PRICING_JULY = _source(
+    "DeepSeek API pricing",
+    "DeepSeek",
+    "deepseek",
+    "https://api-docs.deepseek.com/quick_start/pricing",
+    None,
+    verified_at=JULY_AUDIT_AT,
+)
+GOOGLE_API_PRICING_JULY = _source(
+    "Gemini Developer API pricing",
+    "Google",
+    "google",
+    "https://ai.google.dev/gemini-api/docs/pricing",
+    None,
+    verified_at=JULY_AUDIT_AT,
+)
+MINIMAX_PAYGO_PRICING_JULY = _source(
+    "MiniMax pay-as-you-go pricing",
+    "MiniMax",
+    "minimax",
+    "https://platform.minimax.io/docs/guides/pricing-paygo",
+    None,
+    verified_at=JULY_AUDIT_AT,
+)
+XAI_PRICING_JULY = _source(
+    "xAI API pricing",
+    "xAI",
+    "xai",
+    "https://docs.x.ai/developers/pricing",
+    None,
+    verified_at=JULY_AUDIT_AT,
+)
+ZAI_GLM_52_JULY = _source(
+    "GLM-5.2: Built for Long-Horizon Tasks",
+    "Z.AI",
+    "zai",
+    "https://z.ai/blog/glm-5.2",
+    date(2026, 6, 16),
+    verified_at=JULY_AUDIT_AT,
+)
+ZAI_PRICING_JULY = _source(
+    "Z.AI API pricing",
+    "Z.AI",
+    "zai",
+    "https://docs.z.ai/guides/overview/pricing",
+    None,
+    verified_at=JULY_AUDIT_AT,
+)
+
 PROVIDERS = (
     ProviderRecord(id="openai", display_name="OpenAI", website="https://openai.com/"),
     ProviderRecord(
@@ -1896,7 +1962,7 @@ MODELS = (
         weights_status=WeightsStatus.CLOSED,
         availability=Availability.OFFICIAL_API,
         pricing=_reported_pricing(
-            ANTHROPIC_API_PRICING,
+            ANTHROPIC_API_PRICING_JULY,
             5.0,
             0.5,
             25.0,
@@ -1920,7 +1986,7 @@ MODELS = (
         weights_status=WeightsStatus.CLOSED,
         availability=Availability.OFFICIAL_API,
         pricing=_reported_pricing_bands(
-            ANTHROPIC_API_PRICING,
+            ANTHROPIC_API_PRICING_JULY,
             (
                 _reported_band(
                     "introductory-through-2026-08-31",
@@ -1959,7 +2025,7 @@ MODELS = (
         weights_status=WeightsStatus.CLOSED,
         availability=Availability.OFFICIAL_API,
         pricing=_reported_pricing(
-            ANTHROPIC_API_PRICING,
+            ANTHROPIC_API_PRICING_JULY,
             1.0,
             0.1,
             5.0,
@@ -1983,7 +2049,7 @@ MODELS = (
         weights_status=WeightsStatus.CLOSED,
         availability=Availability.OFFICIAL_API,
         pricing=_reported_pricing_bands(
-            GOOGLE_API_PRICING,
+            GOOGLE_API_PRICING_JULY,
             (
                 _reported_band(
                     "standard-le-200k",
@@ -2022,7 +2088,7 @@ MODELS = (
         weights_status=WeightsStatus.CLOSED,
         availability=Availability.OFFICIAL_API,
         pricing=_reported_pricing(
-            GOOGLE_API_PRICING,
+            GOOGLE_API_PRICING_JULY,
             1.5,
             0.15,
             9.0,
@@ -2046,7 +2112,7 @@ MODELS = (
         weights_status=WeightsStatus.CLOSED,
         availability=Availability.OFFICIAL_API,
         pricing=_reported_pricing(
-            GOOGLE_API_PRICING,
+            GOOGLE_API_PRICING_JULY,
             0.25,
             0.025,
             1.5,
@@ -2120,7 +2186,7 @@ MODELS = (
         output_modalities=(Modality.TEXT,),
         weights_status=WeightsStatus.CLOSED,
         availability=Availability.OFFICIAL_API,
-        pricing=_reported_pricing(XAI_PRICING, 2.0, 0.5, 6.0),
+        pricing=_reported_pricing(XAI_PRICING_JULY, 2.0, 0.5, 6.0),
         specification_source=XAI_GROK_45,
         verified_at=JULY_AUDIT_AT,
         archived_at=ARCHIVED_AT,
@@ -2138,7 +2204,7 @@ MODELS = (
         output_modalities=(Modality.TEXT,),
         weights_status=WeightsStatus.CLOSED,
         availability=Availability.OFFICIAL_API,
-        pricing=_reported_pricing(XAI_PRICING, 1.25, 0.2, 2.5),
+        pricing=_reported_pricing(XAI_PRICING_JULY, 1.25, 0.2, 2.5),
         specification_source=XAI_GROK_43,
         verified_at=JULY_AUDIT_AT,
         archived_at=ARCHIVED_AT,
@@ -2156,8 +2222,8 @@ MODELS = (
         output_modalities=(Modality.TEXT,),
         weights_status=WeightsStatus.OPEN_WEIGHT,
         availability=Availability.OFFICIAL_API_AND_WEIGHTS,
-        pricing=_reported_pricing(ZAI_PRICING, 1.4, 0.26, 4.4),
-        specification_source=ZAI_GLM_52,
+        pricing=_reported_pricing(ZAI_PRICING_JULY, 1.4, 0.26, 4.4),
+        specification_source=ZAI_GLM_52_JULY,
         verified_at=JULY_AUDIT_AT,
         archived_at=ARCHIVED_AT,
     ),
@@ -2174,7 +2240,7 @@ MODELS = (
         output_modalities=(Modality.TEXT,),
         weights_status=WeightsStatus.CLOSED,
         availability=Availability.OFFICIAL_API,
-        pricing=_reported_pricing(ZAI_PRICING, 1.4, 0.26, 4.4),
+        pricing=_reported_pricing(ZAI_PRICING_JULY, 1.4, 0.26, 4.4),
         specification_source=ZAI_GLM_51,
         verified_at=JULY_AUDIT_AT,
         archived_at=ARCHIVED_AT,
@@ -2192,7 +2258,7 @@ MODELS = (
         output_modalities=(Modality.TEXT,),
         weights_status=WeightsStatus.OPEN_WEIGHT,
         availability=Availability.OFFICIAL_API_AND_WEIGHTS,
-        pricing=_reported_pricing(ZAI_PRICING, 0.2, 0.03, 1.1),
+        pricing=_reported_pricing(ZAI_PRICING_JULY, 0.2, 0.03, 1.1),
         specification_source=ZAI_GLM_45_AIR,
         verified_at=JULY_AUDIT_AT,
         archived_at=ARCHIVED_AT,
@@ -2211,7 +2277,7 @@ MODELS = (
         weights_status=WeightsStatus.CLOSED,
         availability=Availability.OFFICIAL_API,
         pricing=_reported_pricing_bands(
-            ALIBABA_PRICING,
+            ALIBABA_PRICING_JULY,
             (
                 _reported_band(
                     "explicit-cache",
@@ -2250,7 +2316,7 @@ MODELS = (
         weights_status=WeightsStatus.CLOSED,
         availability=Availability.OFFICIAL_API,
         pricing=_reported_pricing_bands(
-            ALIBABA_PRICING,
+            ALIBABA_PRICING_JULY,
             (
                 _reported_band(
                     "explicit-cache-le-256k",
@@ -2305,7 +2371,7 @@ MODELS = (
         weights_status=WeightsStatus.CLOSED,
         availability=Availability.OFFICIAL_API,
         pricing=_reported_pricing_bands(
-            ALIBABA_PRICING,
+            ALIBABA_PRICING_JULY,
             (
                 _reported_band(
                     "explicit-cache-le-256k",
@@ -2359,7 +2425,7 @@ MODELS = (
         output_modalities=(Modality.TEXT,),
         weights_status=WeightsStatus.OPEN_WEIGHT,
         availability=Availability.OFFICIAL_API_AND_WEIGHTS,
-        pricing=_reported_pricing(DEEPSEEK_PRICING, 0.14, 0.0028, 0.28),
+        pricing=_reported_pricing(DEEPSEEK_PRICING_JULY, 0.14, 0.0028, 0.28),
         specification_source=DEEPSEEK_V4,
         verified_at=JULY_AUDIT_AT,
         archived_at=ARCHIVED_AT,
@@ -2413,7 +2479,7 @@ MODELS = (
         output_modalities=(Modality.TEXT,),
         weights_status=WeightsStatus.CLOSED,
         availability=Availability.OFFICIAL_API,
-        pricing=_reported_pricing(MINIMAX_PAYGO_PRICING, 0.3, 0.06, 1.2),
+        pricing=_reported_pricing(MINIMAX_PAYGO_PRICING_JULY, 0.3, 0.06, 1.2),
         specification_source=MINIMAX_M27,
         verified_at=JULY_AUDIT_AT,
         archived_at=ARCHIVED_AT,
@@ -2431,7 +2497,7 @@ MODELS = (
         output_modalities=(Modality.TEXT,),
         weights_status=WeightsStatus.OPEN_WEIGHT,
         availability=Availability.OFFICIAL_API_AND_WEIGHTS,
-        pricing=_reported_pricing(MINIMAX_PAYGO_PRICING, 0.3, 0.03, 1.2),
+        pricing=_reported_pricing(MINIMAX_PAYGO_PRICING_JULY, 0.3, 0.03, 1.2),
         specification_source=MINIMAX_M25,
         verified_at=JULY_AUDIT_AT,
         archived_at=ARCHIVED_AT,
@@ -4010,23 +4076,23 @@ SCORES = (
         setup=(SetupDetail(label="Tools", value="Available"),), source=OPENAI_GPT_56,
     ),
     _score(
-        "glm-5-2", "gpqa-diamond", 91.2, ZAI_GLM_52,
+        "glm-5-2", "gpqa-diamond", 91.2, ZAI_GLM_52_JULY,
         ("Evaluation", "Provider-reported text evaluation"),
         ("Questions", "Text-only"),
     ),
     BenchmarkScore(
         model_id="glm-5-2", benchmark_id="aime-2026", value=99.2,
         setup=(SetupDetail(label="Evaluation", value="Provider-disclosed answer-format prompt and sampling"),),
-        source=ZAI_GLM_52,
+        source=ZAI_GLM_52_JULY,
     ),
     BenchmarkScore(
         model_id="glm-5-2", benchmark_id="swe-bench-pro", value=62.1,
         setup=(SetupDetail(label="Harness", value="OpenHands with provider-disclosed settings"),),
-        source=ZAI_GLM_52,
+        source=ZAI_GLM_52_JULY,
     ),
     BenchmarkScore(
         model_id="glm-5-2", benchmark_id="terminal-bench-2-1", value=81.0,
-        setup=(SetupDetail(label="Harness", value="Terminus-2"),), source=ZAI_GLM_52,
+        setup=(SetupDetail(label="Harness", value="Terminus-2"),), source=ZAI_GLM_52_JULY,
     ),
     BenchmarkScore(
         model_id="gemini-3-5-flash", benchmark_id="swe-bench-pro", value=55.1,
