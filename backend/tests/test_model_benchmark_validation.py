@@ -93,31 +93,29 @@ def test_rejects_duplicate_benchmark_display_names():
         validate_catalog(invalid)
 
 
-def test_rejects_fewer_than_three_models_for_a_provider():
+def test_rejects_a_provider_missing_a_tier():
     catalog = make_valid_catalog()
     invalid = catalog.model_copy(
         update={"models": tuple(model for model in catalog.models if model.id != "openai-lite")}
     )
 
-    with pytest.raises(ValueError, match="exactly one model per tier"):
+    with pytest.raises(ValueError, match="at least one model in every tier"):
         validate_catalog(invalid)
 
 
-def test_rejects_more_than_three_models_for_a_provider():
+def test_accepts_a_second_model_in_a_tier():
     catalog = make_valid_catalog()
     extra_model = catalog.models[0].model_copy(update={"id": "openai-extra"})
-    invalid = catalog.model_copy(update={"models": (*catalog.models, extra_model)})
 
-    with pytest.raises(ValueError, match="exactly one model per tier"):
-        validate_catalog(invalid)
+    validate_catalog(catalog.model_copy(update={"models": (*catalog.models, extra_model)}))
 
 
-def test_rejects_repeated_tier_for_a_provider():
+def test_rejects_repeated_tier_that_leaves_a_gap():
     catalog = make_valid_catalog()
     repeated_tier = catalog.models[1].model_copy(update={"tier": catalog.models[0].tier})
     invalid = _replace_model(catalog, 1, repeated_tier)
 
-    with pytest.raises(ValueError, match="exactly one model per tier"):
+    with pytest.raises(ValueError, match="at least one model in every tier"):
         validate_catalog(invalid)
 
 

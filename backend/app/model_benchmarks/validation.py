@@ -97,18 +97,14 @@ def _validate_model_roster(catalog: ModelBenchmarkCatalog) -> None:
                 f"model provider {model.provider_id!r}"
             )
 
-    expected_tiers = set(ModelTier)
     for provider_id in sorted(provider_ids):
-        provider_models = [model for model in catalog.models if model.provider_id == provider_id]
-        tier_counts = {tier: 0 for tier in ModelTier}
-        for model in provider_models:
-            tier_counts[model.tier] += 1
-        if len(provider_models) != len(ModelTier) or any(
-            count != 1 for count in tier_counts.values()
-        ):
-            tiers = ", ".join(tier.value for tier in sorted(expected_tiers, key=str))
+        provider_tiers = {
+            model.tier for model in catalog.models if model.provider_id == provider_id
+        }
+        if provider_tiers != set(ModelTier):
+            tiers = ", ".join(tier.value for tier in sorted(ModelTier, key=str))
             raise ValueError(
-                f"provider {provider_id!r} must have exactly one model per tier "
+                f"provider {provider_id!r} must have at least one model in every tier "
                 f"({tiers})"
             )
 
