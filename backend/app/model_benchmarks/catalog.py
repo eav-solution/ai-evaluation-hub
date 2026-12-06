@@ -5,6 +5,9 @@ runtime scraper.  Every URL below is an official first-party source; each one
 carries the date it was last checked, and the catalog date below is the most
 recent audit pass.  A missing provider disclosure stays missing rather than
 becoming an inferred score or a third-party hosting price.
+
+To replace a model or benchmark, set `archived_at` on the old record and add the
+new one. Never delete a record: archived records feed the Older models card.
 """
 
 from datetime import date

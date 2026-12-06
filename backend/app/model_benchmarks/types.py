@@ -119,6 +119,7 @@ class ModelRecord(CatalogRecord):
     pricing: ModelPricing
     specification_source: SourceReference
     verified_at: date
+    archived_at: date | None = None
 
 
 class BenchmarkInformation(CatalogRecord):
@@ -143,6 +144,7 @@ class BenchmarkDefinition(CatalogRecord):
     setup_variant: str = Field(min_length=1)
     info: BenchmarkInformation
     official_source: SourceReference
+    archived_at: date | None = None
 
 
 class SetupDetail(CatalogRecord):

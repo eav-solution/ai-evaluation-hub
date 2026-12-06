@@ -88,6 +88,13 @@ def _validate_model_roster(catalog: ModelBenchmarkCatalog) -> None:
             raise ValueError(
                 f"model {model.id!r} verification date is after catalog verification date"
             )
+        if model.archived_at is not None:
+            if model.archived_at < model.release_date:
+                raise ValueError(f"model {model.id!r} archived before its release date")
+            if model.archived_at > catalog.last_verified_at:
+                raise ValueError(
+                    f"model {model.id!r} archived after catalog verification date"
+                )
         if model.specification_source is None:
             raise ValueError(f"model {model.id!r} specification source is required")
         if model.specification_source.provider_id != model.provider_id:
@@ -99,7 +106,9 @@ def _validate_model_roster(catalog: ModelBenchmarkCatalog) -> None:
 
     for provider_id in sorted(provider_ids):
         provider_tiers = {
-            model.tier for model in catalog.models if model.provider_id == provider_id
+            model.tier
+            for model in catalog.models
+            if model.provider_id == provider_id and model.archived_at is None
         }
         if provider_tiers != set(ModelTier):
             tiers = ", ".join(tier.value for tier in sorted(ModelTier, key=str))
@@ -111,6 +120,10 @@ def _validate_model_roster(catalog: ModelBenchmarkCatalog) -> None:
 
 def _validate_benchmarks(catalog: ModelBenchmarkCatalog) -> None:
     for benchmark in catalog.benchmarks:
+        if benchmark.archived_at is not None and benchmark.archived_at > catalog.last_verified_at:
+            raise ValueError(
+                f"benchmark {benchmark.id!r} archived after catalog verification date"
+            )
         if benchmark.minimum > benchmark.maximum:
             raise ValueError(
                 f"benchmark {benchmark.id!r} minimum must not exceed its maximum"

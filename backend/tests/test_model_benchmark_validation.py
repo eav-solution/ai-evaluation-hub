@@ -10,7 +10,7 @@ from app.model_benchmarks.types import (
     WeightsStatus,
 )
 from app.model_benchmarks.validation import APPROVED_PROVIDER_IDS, validate_catalog
-from model_benchmark_fixtures import PROVIDER_IDS, make_reported_pricing, make_source, make_valid_catalog
+from model_benchmark_fixtures import CATALOG_DATE, PROVIDER_IDS, make_reported_pricing, make_source, make_valid_catalog
 
 
 def _replace_model(catalog, index, model):
@@ -541,4 +541,53 @@ def test_rejects_non_usd_conversion_without_exchange_rate_source():
     invalid = _replace_first_model_pricing(catalog, pricing.model_copy(update={"bands": (invalid_band,)}))
 
     with pytest.raises(ValueError, match="exchange-rate source"):
+        validate_catalog(invalid)
+
+
+def _with_archived(catalog, archived_at, model_id="openai-lite", extra=False):
+    lite = next(m for m in catalog.models if m.id == model_id)
+    if extra:
+        old = lite.model_copy(update={"id": f"{model_id}-old", "archived_at": archived_at})
+        return catalog.model_copy(update={"models": (*catalog.models, old)})
+    old = lite.model_copy(update={"archived_at": archived_at})
+    return _replace_model(catalog, catalog.models.index(lite), old)
+
+
+def test_archived_model_does_not_count_toward_the_tier_lineup():
+    with pytest.raises(ValueError, match="at least one model in every tier"):
+        validate_catalog(_with_archived(make_valid_catalog(), CATALOG_DATE))
+
+
+def test_archived_model_alongside_a_current_one_is_valid():
+    validate_catalog(_with_archived(make_valid_catalog(), CATALOG_DATE, extra=True))
+
+
+def test_rejects_archived_before_release():
+    catalog = make_valid_catalog()
+    lite = next(m for m in catalog.models if m.id == "openai-lite")
+    invalid = _with_archived(catalog, lite.release_date - timedelta(days=1), extra=True)
+    with pytest.raises(ValueError, match="archived before its release date"):
+        validate_catalog(invalid)
+
+
+def test_rejects_archived_after_catalog_verification():
+    catalog = make_valid_catalog()
+    invalid = _with_archived(catalog, catalog.last_verified_at + timedelta(days=1), extra=True)
+    with pytest.raises(ValueError, match="archived after catalog verification date"):
+        validate_catalog(invalid)
+
+
+def test_archived_on_release_day_is_valid():
+    catalog = make_valid_catalog()
+    lite = next(m for m in catalog.models if m.id == "openai-lite")
+    validate_catalog(_with_archived(catalog, lite.release_date, extra=True))
+
+
+def test_rejects_benchmark_archived_after_catalog_verification():
+    catalog = make_valid_catalog()
+    late = catalog.benchmarks[0].model_copy(
+        update={"archived_at": catalog.last_verified_at + timedelta(days=1)}
+    )
+    invalid = catalog.model_copy(update={"benchmarks": (late, *catalog.benchmarks[1:])})
+    with pytest.raises(ValueError, match="benchmark .* archived after catalog verification date"):
         validate_catalog(invalid)
