@@ -432,6 +432,27 @@ describe("Older models by release year", () => {
     expect(yearHeadings()).toEqual(["2025 · 2 models", "2024 · 1 model", "2023 · 2 models"]);
   });
 
+  it("keeps release-date order for unscored rows in every year group while sorting", async () => {
+    vi.mocked(api).mockResolvedValue({
+      ...historyCatalog,
+      models: [
+        ...historyCatalog.models,
+        {...historyCatalog.models.find((model) => model.id === "gpt-2024")!, id: "aaa-2024", display_name: "AAA 2024 Early", release_date: "2024-01-05"},
+        {...historyCatalog.models.find((model) => model.id === "gpt-2023-a")!, id: "zzz-2023", display_name: "ZZZ 2023 Late", release_date: "2023-12-01"},
+      ],
+    });
+    const user = await renderCatalog();
+
+    await user.click(chip("All (7)"));
+    await user.click(within(older()).getAllByRole("button", {name: "Sort by MMLU-Pro"})[0]);
+
+    expect(modelOrder(older())).toEqual([
+      "GPT Old Frontier", "GPT Old Lite",
+      "GPT 2024", "AAA 2024 Early",
+      "Mistral 2023", "ZZZ 2023 Late", "GPT 2023 A",
+    ]);
+  });
+
   it("falls back to the newest year present when a filter removes the selected year", async () => {
     const user = await renderCatalog();
 

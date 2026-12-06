@@ -93,7 +93,10 @@ export function ModelBenchmarkCatalog(): ReactNode {
     const byName = (list: ModelRecord[]) => [...list].sort((a, b) => a.display_name.localeCompare(b.display_name));
     return {
       current: order(filtered.filter((model) => !isArchived(model)), view === "specs" ? byName : (list) => list),
-      older: order(filtered.filter(isArchived), sortByReleaseDateDesc),
+      older: view !== "specs" && sort
+        // Older rows keep release-date order among ties and unscored rows, so year groups stay date-ordered.
+        ? sortModelsByScore(sortByReleaseDateDesc(filtered.filter(isArchived)), catalog.scores, sort.benchmarkId, sort.order, true)
+        : sortByReleaseDateDesc(filtered.filter(isArchived)),
     };
   }, [catalog, filters, sort, view]);
 

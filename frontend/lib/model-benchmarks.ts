@@ -172,7 +172,9 @@ export function sortModelsByScore(
   scores: BenchmarkScore[],
   benchmarkId: string,
   order: SortOrder,
+  keepInputOrderForTies = false,
 ): ModelRecord[] {
+  const tieBreak = (left: ModelRecord, right: ModelRecord) => (keepInputOrderForTies ? 0 : compareDisplayNames(left, right));
   const scoreByModelId = new Map<string, number>();
   for (const score of scores) {
     if (score.benchmark_id === benchmarkId) scoreByModelId.set(score.model_id, score.value);
@@ -182,12 +184,12 @@ export function sortModelsByScore(
     const leftScore = scoreByModelId.get(left.id);
     const rightScore = scoreByModelId.get(right.id);
 
-    if (leftScore === undefined && rightScore === undefined) return compareDisplayNames(left, right);
+    if (leftScore === undefined && rightScore === undefined) return tieBreak(left, right);
     if (leftScore === undefined) return 1;
     if (rightScore === undefined) return -1;
 
     const scoreComparison = order === "asc" ? leftScore - rightScore : rightScore - leftScore;
-    return scoreComparison || compareDisplayNames(left, right);
+    return scoreComparison || tieBreak(left, right);
   });
 }
 
