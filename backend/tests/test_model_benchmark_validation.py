@@ -547,13 +547,11 @@ def test_rejects_non_usd_conversion_without_exchange_rate_source():
 
 def _with_archived(catalog, archived_at, model_id="openai-lite", extra=False):
     lite = next(m for m in catalog.models if m.id == model_id)
+    # model_validate (not model_copy) so the field is checked against the real schema
+    update = {"id": f"{model_id}-old"} if extra else {}
+    old = ModelRecord.model_validate({**lite.model_dump(), **update, "archived_at": archived_at})
     if extra:
-        # model_validate (not model_copy) so the field is checked against the real schema
-        old = ModelRecord.model_validate(
-            {**lite.model_dump(), "id": f"{model_id}-old", "archived_at": archived_at}
-        )
         return catalog.model_copy(update={"models": (*catalog.models, old)})
-    old = lite.model_copy(update={"archived_at": archived_at})
     return _replace_model(catalog, catalog.models.index(lite), old)
 
 
