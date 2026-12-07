@@ -1,4 +1,5 @@
 from collections.abc import Iterable
+from datetime import date
 
 from app.model_benchmarks.types import (
     Availability,
@@ -26,6 +27,10 @@ APPROVED_PROVIDER_IDS: frozenset[str] = frozenset(
         "minimax",
     }
 )
+HISTORY_ONLY_PROVIDER_IDS: frozenset[str] = frozenset({"mistral", "cohere"})
+"""Providers whose models appear only as archived history, outside the tier lineup."""
+HISTORY_START = date(2022, 11, 30)
+"""ChatGPT's launch: no catalog model is released before this date."""
 
 
 def validate_catalog(catalog: ModelBenchmarkCatalog) -> None:
@@ -63,9 +68,10 @@ def _validate_unique_values(label: str, values: Iterable[object]) -> None:
 
 def _validate_provider_roster(catalog: ModelBenchmarkCatalog) -> None:
     provider_ids = {provider.id for provider in catalog.providers}
-    if provider_ids != APPROVED_PROVIDER_IDS:
-        missing = ", ".join(sorted(APPROVED_PROVIDER_IDS - provider_ids)) or "none"
-        unexpected = ", ".join(sorted(provider_ids - APPROVED_PROVIDER_IDS)) or "none"
+    expected = APPROVED_PROVIDER_IDS | HISTORY_ONLY_PROVIDER_IDS
+    if provider_ids != expected:
+        missing = ", ".join(sorted(expected - provider_ids)) or "none"
+        unexpected = ", ".join(sorted(provider_ids - expected)) or "none"
         raise ValueError(
             "catalog provider IDs must equal approved provider IDs "
             f"(missing: {missing}; unexpected: {unexpected})"
@@ -81,6 +87,12 @@ def _validate_model_roster(catalog: ModelBenchmarkCatalog) -> None:
             )
         _validate_non_empty(f"model {model.id!r} display name", model.display_name)
         _validate_non_empty(f"model {model.id!r} tier reason", model.tier_reason)
+        if model.release_date < HISTORY_START:
+            raise ValueError(f"model {model.id!r} released before {HISTORY_START.isoformat()}")
+        if model.provider_id in HISTORY_ONLY_PROVIDER_IDS and model.archived_at is None:
+            raise ValueError(
+                f"history-only provider {model.provider_id!r} model {model.id!r} must be archived"
+            )
         if model.release_date > catalog.last_verified_at:
             raise ValueError(
                 f"model {model.id!r} release date is after catalog verification date"
@@ -105,7 +117,7 @@ def _validate_model_roster(catalog: ModelBenchmarkCatalog) -> None:
                 f"model provider {model.provider_id!r}"
             )
 
-    for provider_id in sorted(provider_ids):
+    for provider_id in sorted(APPROVED_PROVIDER_IDS):
         provider_tiers = {
             model.tier
             for model in catalog.models
@@ -155,6 +167,10 @@ def _validate_scores(catalog: ModelBenchmarkCatalog) -> None:
         benchmark = benchmarks.get(score.benchmark_id)
         if benchmark is None:
             raise ValueError(f"score references unknown benchmark {score.benchmark_id!r}")
+        if model.archived_at is None and benchmark.archived_at is not None:
+            raise ValueError(
+                f"current model {model.id!r} has a score on archived benchmark {benchmark.id!r}"
+            )
         if not benchmark.minimum <= score.value <= benchmark.maximum:
             raise ValueError(
                 f"score for model {score.model_id!r} on benchmark {score.benchmark_id!r} "

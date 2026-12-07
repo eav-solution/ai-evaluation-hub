@@ -15,10 +15,11 @@ from app.model_benchmarks.types import (
 )
 from app.model_benchmarks.validation import (
     APPROVED_PROVIDER_IDS,
+    HISTORY_ONLY_PROVIDER_IDS,
     validate_catalog,
     validate_private_catalog,
 )
-from model_benchmark_fixtures import CATALOG_DATE, PROVIDER_IDS, make_reported_pricing, make_source, make_valid_catalog
+from model_benchmark_fixtures import CATALOG_DATE, HISTORY_ONLY_IDS, PROVIDER_IDS, make_reported_pricing, make_source, make_valid_catalog
 
 
 def _replace_model(catalog, index, model):
@@ -35,8 +36,90 @@ def test_accepts_the_valid_synthetic_catalog():
 
     validate_catalog(catalog)
 
-    assert {provider.id for provider in catalog.providers} == APPROVED_PROVIDER_IDS
+    assert {provider.id for provider in catalog.providers} == (
+        APPROVED_PROVIDER_IDS | HISTORY_ONLY_PROVIDER_IDS
+    )
     assert set(PROVIDER_IDS) == APPROVED_PROVIDER_IDS
+    assert set(HISTORY_ONLY_IDS) == HISTORY_ONLY_PROVIDER_IDS
+
+
+def _history_only_model(*, archived_at=CATALOG_DATE):
+    template = make_valid_catalog().models[0]
+    return template.model_copy(
+        update={
+            "id": "mistral-7b",
+            "display_name": "Mistral 7B",
+            "provider_id": "mistral",
+            "release_date": date(2023, 9, 27),
+            "pricing": template.pricing.model_copy(
+                update={"source": make_source("mistral", "pricing")}
+            ),
+            "specification_source": make_source("mistral", "model-card"),
+            "archived_at": archived_at,
+        }
+    )
+
+
+def test_history_only_provider_with_only_archived_models_skips_tier_lineup():
+    catalog = make_valid_catalog()
+
+    validate_catalog(catalog.model_copy(update={"models": (*catalog.models, _history_only_model())}))
+
+
+def test_history_only_provider_model_must_be_archived():
+    catalog = make_valid_catalog()
+    invalid = catalog.model_copy(
+        update={"models": (*catalog.models, _history_only_model(archived_at=None))}
+    )
+
+    with pytest.raises(
+        ValueError, match="history-only provider 'mistral' model 'mistral-7b' must be archived"
+    ):
+        validate_catalog(invalid)
+
+
+def test_rejects_release_before_chatgpt_launch():
+    catalog = make_valid_catalog()
+    early = catalog.models[0].model_copy(update={"release_date": date(2022, 11, 29)})
+
+    with pytest.raises(ValueError, match="released before 2022-11-30"):
+        validate_catalog(_replace_model(catalog, 0, early))
+
+
+def test_accepts_release_on_chatgpt_launch_day():
+    catalog = make_valid_catalog()
+    launch_day = catalog.models[0].model_copy(update={"release_date": date(2022, 11, 30)})
+
+    validate_catalog(_replace_model(catalog, 0, launch_day))
+
+
+def _archive_benchmark(catalog):
+    benchmark = catalog.benchmarks[0].model_copy(update={"archived_at": CATALOG_DATE})
+    return catalog.model_copy(update={"benchmarks": (benchmark, *catalog.benchmarks[1:])})
+
+
+def test_rejects_current_model_score_on_archived_benchmark():
+    invalid = _archive_benchmark(make_valid_catalog())
+
+    with pytest.raises(
+        ValueError,
+        match="current model 'openai-frontier' has a score on archived benchmark 'synthetic-reasoning'",
+    ):
+        validate_catalog(invalid)
+
+
+def test_accepts_archived_model_score_on_archived_benchmark():
+    catalog = _archive_benchmark(make_valid_catalog())
+    archived = catalog.models[0].model_copy(update={"archived_at": CATALOG_DATE})
+    replacement = catalog.models[0].model_copy(update={"id": "openai-frontier-current"})
+    valid = _replace_model(catalog, 0, archived).model_copy(
+        update={
+            "models": (archived, *catalog.models[1:], replacement),
+            "scores": tuple(s for s in catalog.scores if s.model_id == archived.id),
+        }
+    )
+
+    validate_catalog(valid)
 
 
 def test_rejects_wrong_provider_set():

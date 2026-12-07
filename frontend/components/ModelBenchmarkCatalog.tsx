@@ -10,8 +10,10 @@ import {api} from "@/lib/api";
 import {
   benchmarksWithResults,
   filterModels,
+  groupByReleaseYear,
   isArchived,
   isReviewNeeded,
+  pickReleaseYear,
   sortByReleaseDateDesc,
   sortModelsByScore,
   type BenchmarkDefinition,
@@ -42,6 +44,7 @@ export function ModelBenchmarkCatalog(): ReactNode {
   const [view, setView] = useState<BenchmarkView>("text_code");
   const [filters, setFilters] = useState<ModelFilters>(initialFilters);
   const [sort, setSort] = useState<MatrixSort>(null);
+  const [olderYear, setOlderYear] = useState("");
   const [infoBenchmark, setInfoBenchmark] = useState<BenchmarkDefinition | null>(null);
   const [detailSelection, setDetailSelection] = useState<DetailSelection | null>(null);
   const mountedRef = useRef(true);
@@ -90,7 +93,10 @@ export function ModelBenchmarkCatalog(): ReactNode {
     const byName = (list: ModelRecord[]) => [...list].sort((a, b) => a.display_name.localeCompare(b.display_name));
     return {
       current: order(filtered.filter((model) => !isArchived(model)), view === "specs" ? byName : (list) => list),
-      older: order(filtered.filter(isArchived), sortByReleaseDateDesc),
+      older: view !== "specs" && sort
+        // Older rows keep release-date order among ties and unscored rows, so year groups stay date-ordered.
+        ? sortModelsByScore(sortByReleaseDateDesc(filtered.filter(isArchived)), catalog.scores, sort.benchmarkId, sort.order, true)
+        : sortByReleaseDateDesc(filtered.filter(isArchived)),
     };
   }, [catalog, filters, sort, view]);
 
@@ -133,14 +139,13 @@ export function ModelBenchmarkCatalog(): ReactNode {
   const tierBenchmarks = view === "specs"
     ? []
     : catalog.benchmarks.filter((benchmark) => benchmark.track === view && !isArchived(benchmark));
-  const olderBenchmarks = view === "specs"
+  const scoredPairs = catalog.scores.map((score) => ({modelId: score.model_id, benchmarkId: score.benchmark_id}));
+  const benchmarksScoredBy = (groupModels: ModelRecord[]) => view === "specs"
     ? []
-    : benchmarksWithResults(
-      catalog.benchmarks,
-      catalog.scores.map((score) => ({modelId: score.model_id, benchmarkId: score.benchmark_id})),
-      new Set(models.older.map((model) => model.id)),
-      view,
-    );
+    : benchmarksWithResults(catalog.benchmarks, scoredPairs, new Set(groupModels.map((model) => model.id)), view);
+  const olderGroups = groupByReleaseYear(models.older);
+  const pickedYear = pickReleaseYear(olderYear, olderGroups.map((group) => group.year));
+  const shownOlderGroups = pickedYear === "all" ? olderGroups : olderGroups.filter((group) => group.year === pickedYear);
 
   return (
     <section className="model-benchmark-catalog" aria-label="Model benchmarks">
@@ -218,18 +223,35 @@ export function ModelBenchmarkCatalog(): ReactNode {
         {models.older.length > 0 && (
           <section className="model-benchmark-tier-section" aria-label="Older models">
             <h2>Older models</h2>
-            <ModelBenchmarkMatrix
-              view={view}
-              models={models.older}
-              providers={catalog.providers}
-              benchmarks={olderBenchmarks}
-              scores={catalog.scores}
-              sort={sort}
-              onSort={updateSort}
-              onOpenInfo={setInfoBenchmark}
-              onSelectScore={setDetailSelection}
-              onSelectModel={setDetailSelection}
-            />
+            <div className="model-benchmark-view-tabs model-benchmark-year-chips" role="group" aria-label="Release year">
+              {[...olderGroups, {year: "all", models: models.older}].map((group) => (
+                <button
+                  key={group.year}
+                  type="button"
+                  aria-pressed={pickedYear === group.year}
+                  onClick={() => setOlderYear(group.year)}
+                >
+                  {group.year === "all" ? "All" : group.year} ({group.models.length})
+                </button>
+              ))}
+            </div>
+            {shownOlderGroups.map((group) => (
+              <div key={group.year} className="model-benchmark-year-group">
+                <h3>{group.year} · {group.models.length} {group.models.length === 1 ? "model" : "models"}</h3>
+                <ModelBenchmarkMatrix
+                  view={view}
+                  models={group.models}
+                  providers={catalog.providers}
+                  benchmarks={benchmarksScoredBy(group.models)}
+                  scores={catalog.scores}
+                  sort={sort}
+                  onSort={updateSort}
+                  onOpenInfo={setInfoBenchmark}
+                  onSelectScore={setDetailSelection}
+                  onSelectModel={setDetailSelection}
+                />
+              </div>
+            ))}
           </section>
         )}
       </div>

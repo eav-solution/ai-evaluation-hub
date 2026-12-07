@@ -5,6 +5,7 @@ import type {ReactNode} from "react";
 import {BenchmarkInfoButton} from "@/components/BenchmarkInfoModal";
 import type {DetailSelection} from "@/components/ModelBenchmarkDetails";
 import {
+  formatContextWindow,
   formatTokenPrice,
   isArchived,
   type BenchmarkDefinition,
@@ -165,7 +166,7 @@ function SpecificationCells({model}: {model: ModelRecord}) {
   const baseBand = model.pricing.bands.find((band) => band.is_base);
   return <>
     <td>{model.release_date}</td>
-    <td>{model.context_window_tokens.toLocaleString("en-US")} tokens</td>
+    <td>{formatContextWindow(model.context_window_tokens)}</td>
     <td>{formatModalities(model.input_modalities)}</td>
     <td>{formatModalities(model.output_modalities)}</td>
     <td>{formatWeights(model.weights_status)}</td>

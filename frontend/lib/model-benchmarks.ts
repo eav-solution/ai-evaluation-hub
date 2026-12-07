@@ -64,7 +64,7 @@ export type ModelRecord = {
   tier: ModelTier;
   tier_reason: string;
   release_date: string;
-  context_window_tokens: number;
+  context_window_tokens: number | null;
   input_modalities: Modality[];
   output_modalities: Modality[];
   weights_status: WeightsStatus;
@@ -172,7 +172,9 @@ export function sortModelsByScore(
   scores: BenchmarkScore[],
   benchmarkId: string,
   order: SortOrder,
+  keepInputOrderForTies = false,
 ): ModelRecord[] {
+  const tieBreak = (left: ModelRecord, right: ModelRecord) => (keepInputOrderForTies ? 0 : compareDisplayNames(left, right));
   const scoreByModelId = new Map<string, number>();
   for (const score of scores) {
     if (score.benchmark_id === benchmarkId) scoreByModelId.set(score.model_id, score.value);
@@ -182,12 +184,12 @@ export function sortModelsByScore(
     const leftScore = scoreByModelId.get(left.id);
     const rightScore = scoreByModelId.get(right.id);
 
-    if (leftScore === undefined && rightScore === undefined) return compareDisplayNames(left, right);
+    if (leftScore === undefined && rightScore === undefined) return tieBreak(left, right);
     if (leftScore === undefined) return 1;
     if (rightScore === undefined) return -1;
 
     const scoreComparison = order === "asc" ? leftScore - rightScore : rightScore - leftScore;
-    return scoreComparison || compareDisplayNames(left, right);
+    return scoreComparison || tieBreak(left, right);
   });
 }
 
@@ -199,6 +201,28 @@ export function sortByReleaseDateDesc(models: ModelRecord[]): ModelRecord[] {
   return [...models].sort(
     (left, right) => right.release_date.localeCompare(left.release_date) || compareDisplayNames(left, right),
   );
+}
+
+export function releaseYear(model: ModelRecord): string {
+  return model.release_date.slice(0, 4);
+}
+
+/** Groups by release year, newest year first; models keep their input order inside a year. */
+export function groupByReleaseYear(models: ModelRecord[]): Array<{year: string; models: ModelRecord[]}> {
+  const byYear = new Map<string, ModelRecord[]>();
+  for (const model of models) {
+    const year = releaseYear(model);
+    byYear.set(year, [...(byYear.get(year) ?? []), model]);
+  }
+  return [...byYear.entries()]
+    .sort(([left], [right]) => right.localeCompare(left))
+    .map(([year, yearModels]) => ({year, models: yearModels}));
+}
+
+/** "all" stays "all"; a year no longer present (or none chosen) falls back to the newest one. */
+export function pickReleaseYear(selected: string, years: string[]): string {
+  if (selected === "all") return "all";
+  return years.includes(selected) ? selected : years[0];
 }
 
 export function benchmarksWithResults(
@@ -232,6 +256,10 @@ export function isReviewNeeded(verifiedAt: string, now = new Date()): boolean {
   const nowDay = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   const ageInDays = (nowDay - verifiedDay) / (24 * 60 * 60 * 1000);
   return ageInDays > 90;
+}
+
+export function formatContextWindow(tokens: number | null): string {
+  return tokens === null ? "—" : `${tokens.toLocaleString("en-US")} tokens`;
 }
 
 export function formatTokenPrice(price: TokenPrice): string {

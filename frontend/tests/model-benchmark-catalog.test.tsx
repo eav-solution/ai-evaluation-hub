@@ -9,7 +9,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 import {ModelBenchmarkCatalog} from "@/components/ModelBenchmarkCatalog";
 import {api} from "@/lib/api";
 import type {ModelBenchmarkCatalogPayload} from "@/lib/model-benchmarks";
-import {archivedCatalog, catalog} from "./model-benchmark-fixture";
+import {archivedCatalog, catalog, historyCatalog} from "./model-benchmark-fixture";
 
 vi.mock("@/lib/api", () => ({api: vi.fn()}));
 
@@ -221,6 +221,21 @@ describe("ModelBenchmarkCatalog", () => {
     expect(screen.getByRole("button", {name: "Text & Code"})).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("shows a dash in model details for a context window the provider never disclosed", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api).mockResolvedValue({
+      ...catalog,
+      models: [{...catalog.models[0], context_window_tokens: null}, ...catalog.models.slice(1)],
+    });
+    render(<ModelBenchmarkCatalog />);
+    await screen.findByText("GPT Test Frontier");
+
+    await user.click(screen.getByRole("button", {name: "View details for GPT Test Frontier"}));
+    const modelDetails = screen.getByRole("complementary", {name: "Benchmark details"});
+    expect(within(modelDetails).getByText("—")).toBeInTheDocument();
+    expect(within(modelDetails).queryByText(/null/)).not.toBeInTheDocument();
+  });
+
   it("marks stale catalog and selected model entries as needing review", async () => {
     vi.mocked(api).mockResolvedValueOnce(staleCatalog());
     const user = userEvent.setup();
@@ -367,6 +382,104 @@ describe("Older models card", () => {
     await user.click(screen.getByRole("button", {name: "View details for GPT Old Lite"}));
 
     expect(within(screen.getByRole("complementary", {name: "Benchmark details"})).queryByText("Review needed")).not.toBeInTheDocument();
+  });
+});
+
+describe("Older models by release year", () => {
+  beforeEach(() => {
+    vi.mocked(api).mockResolvedValue(historyCatalog);
+  });
+
+  const older = () => screen.getByRole("region", {name: "Older models"});
+  const chips = () => within(within(older()).getByRole("group", {name: "Release year"})).getAllByRole("button");
+  const chip = (name: string) => within(older()).getByRole("button", {name});
+  const yearHeadings = () => within(older()).getAllByRole("heading", {level: 3}).map((heading) => heading.textContent);
+
+  async function renderCatalog() {
+    const user = userEvent.setup();
+    render(<ModelBenchmarkCatalog />);
+    await screen.findByText("GPT Test Frontier");
+    return user;
+  }
+
+  it("offers one chip per release year, newest first, with counts, and shows the newest year by default", async () => {
+    await renderCatalog();
+
+    expect(chips().map((button) => button.textContent)).toEqual(["2025 (2)", "2024 (1)", "2023 (2)", "All (5)"]);
+    expect(chip("2025 (2)")).toHaveAttribute("aria-pressed", "true");
+    expect(modelOrder(older())).toEqual(["GPT Old Frontier", "GPT Old Lite"]);
+  });
+
+  it("limits rows and columns to the selected year", async () => {
+    const user = await renderCatalog();
+
+    await user.click(chip("2023 (2)"));
+
+    expect(chip("2023 (2)")).toHaveAttribute("aria-pressed", "true");
+    expect(modelOrder(older())).toEqual(["Mistral 2023", "GPT 2023 A"]);
+    expect(yearHeadings()).toEqual(["2023 · 2 models"]);
+    expect(within(older()).getByRole("button", {name: "Sort by Old Bench"})).toBeInTheDocument();
+  });
+
+  it("shows every year grouped under its heading for All, and sorts inside each year", async () => {
+    const user = await renderCatalog();
+
+    await user.click(chip("All (5)"));
+    expect(yearHeadings()).toEqual(["2025 · 2 models", "2024 · 1 model", "2023 · 2 models"]);
+
+    await user.click(within(older()).getAllByRole("button", {name: "Sort by MMLU-Pro"})[0]);
+    expect(modelOrder(older())).toEqual(["GPT Old Frontier", "GPT Old Lite", "GPT 2024", "Mistral 2023", "GPT 2023 A"]);
+    expect(yearHeadings()).toEqual(["2025 · 2 models", "2024 · 1 model", "2023 · 2 models"]);
+  });
+
+  it("keeps release-date order for unscored rows in every year group while sorting", async () => {
+    vi.mocked(api).mockResolvedValue({
+      ...historyCatalog,
+      models: [
+        ...historyCatalog.models,
+        {...historyCatalog.models.find((model) => model.id === "gpt-2024")!, id: "aaa-2024", display_name: "AAA 2024 Early", release_date: "2024-01-05"},
+        {...historyCatalog.models.find((model) => model.id === "gpt-2023-a")!, id: "zzz-2023", display_name: "ZZZ 2023 Late", release_date: "2023-12-01"},
+      ],
+    });
+    const user = await renderCatalog();
+
+    await user.click(chip("All (7)"));
+    await user.click(within(older()).getAllByRole("button", {name: "Sort by MMLU-Pro"})[0]);
+
+    expect(modelOrder(older())).toEqual([
+      "GPT Old Frontier", "GPT Old Lite",
+      "GPT 2024", "AAA 2024 Early",
+      "Mistral 2023", "ZZZ 2023 Late", "GPT 2023 A",
+    ]);
+  });
+
+  it("falls back to the newest year present when a filter removes the selected year", async () => {
+    const user = await renderCatalog();
+
+    await user.click(chip("2024 (1)"));
+    await user.type(screen.getByLabelText("Search full model name"), "GPT 2023");
+
+    expect(chip("2023 (1)")).toHaveAttribute("aria-pressed", "true");
+    expect(modelOrder(older())).toEqual(["GPT 2023 A"]);
+  });
+
+  it("shows a history-only provider in the older card while every tier card is empty", async () => {
+    const user = await renderCatalog();
+
+    await user.selectOptions(screen.getByLabelText("Provider"), "mistral");
+
+    for (const tier of ["Frontier", "Mid-range", "Lite"]) {
+      expect(screen.getByText(`No ${tier} models match these filters`)).toBeInTheDocument();
+    }
+    expect(modelOrder(older())).toEqual(["Mistral 2023"]);
+  });
+
+  it("uses the same year chips in Specs & Pricing", async () => {
+    const user = await renderCatalog();
+
+    await user.click(screen.getByRole("button", {name: "Specs & Pricing"}));
+
+    expect(chips().map((button) => button.textContent)).toEqual(["2025 (2)", "2024 (1)", "2023 (2)", "All (5)"]);
   });
 });
 

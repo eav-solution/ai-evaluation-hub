@@ -1,5 +1,7 @@
 from datetime import date
 
+from app.model_benchmarks import history
+
 from app.model_benchmarks.catalog import (
     CATALOG,
     DEEP_SWE_11_SOURCE,
@@ -29,7 +31,7 @@ from app.model_benchmarks.types import (
     PriceState,
     WeightsStatus,
 )
-from app.model_benchmarks.validation import APPROVED_PROVIDER_IDS, validate_catalog
+from app.model_benchmarks.validation import APPROVED_PROVIDER_IDS, HISTORY_ONLY_PROVIDER_IDS, validate_catalog
 
 
 CANONICAL_BENCHMARKS = {
@@ -224,7 +226,7 @@ def test_every_score_discloses_its_setup():
 def test_shipped_catalog_has_exact_approved_roster():
     validate_catalog(CATALOG)
 
-    assert {provider.id for provider in CATALOG.providers} == APPROVED_PROVIDER_IDS
+    assert {provider.id for provider in CATALOG.providers} == APPROVED_PROVIDER_IDS | HISTORY_ONLY_PROVIDER_IDS
     assert len([m for m in CATALOG.models if m.archived_at is None]) == 33
     tier_order = (ModelTier.FRONTIER, ModelTier.MID_RANGE, ModelTier.LITE)
     for provider_id, tier_ids in CURRENT_ROSTER.items():
@@ -240,8 +242,8 @@ def test_shipped_catalog_has_exact_approved_roster():
 
 
 def test_catalog_reflects_the_december_2026_audit():
-    assert CATALOG.catalog_version == "2026-12-05"
-    assert CATALOG.last_verified_at == date(2026, 12, 5)
+    assert CATALOG.catalog_version == "2026-12-06"
+    assert CATALOG.last_verified_at == date(2026, 12, 6)
     benchmark_ids = {
         benchmark.id for benchmark in CATALOG.benchmarks if benchmark.archived_at is None
     }
@@ -329,11 +331,15 @@ def test_weights_only_models_never_use_third_party_prices():
             assert model.pricing.status is PriceState.NOT_APPLICABLE
 
 
+HISTORY_IDS = {model.id for model in history.MODELS}
+
+
 def test_api_and_weights_models_use_direct_api_prices_or_honest_missing_state():
     api_and_weights_models = [
         model
         for model in CATALOG.models
         if model.availability is Availability.OFFICIAL_API_AND_WEIGHTS
+        and model.id not in HISTORY_IDS
     ]
 
     assert api_and_weights_models
@@ -461,7 +467,7 @@ def test_terminal_bench_3_0_is_recorded_separately_from_2_1():
     scores = {
         score.model_id: score.value
         for score in CATALOG.scores
-        if score.benchmark_id == "terminal-bench-3-0"
+        if score.benchmark_id == "terminal-bench-3-0" and score.model_id not in HISTORY_IDS
     }
 
     assert benchmark.official_source is TERMINAL_BENCH_30_SOURCE
@@ -689,3 +695,16 @@ def test_restored_models_cite_sources_as_recorded_in_july():
             assert (
                 source.title, str(source.url), source.published_at, source.verified_at
             ) == want
+
+
+def test_catalog_merges_the_history_package():
+    from app.model_benchmarks import history
+
+    model_ids = {model.id for model in CATALOG.models}
+    benchmark_ids = {benchmark.id for benchmark in CATALOG.benchmarks}
+    score_keys = {(score.model_id, score.benchmark_id) for score in CATALOG.scores}
+    assert {model.id for model in history.MODELS} <= model_ids
+    assert {benchmark.id for benchmark in history.BENCHMARKS} <= benchmark_ids
+    assert {(score.model_id, score.benchmark_id) for score in history.SCORES} <= score_keys
+    assert CATALOG.last_verified_at == max((date(2026, 12, 5), *history.STAGE_DATES))
+    assert CATALOG.catalog_version == CATALOG.last_verified_at.isoformat()

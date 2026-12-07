@@ -8,6 +8,9 @@ becoming an inferred score or a third-party hosting price.
 
 To replace a model or benchmark, set `archived_at` on the old record and add the
 new one. Never delete a record: archived records feed the Older models card.
+
+Models released before this catalog existed (since 2022-11-30) live in
+`history/<provider>.py`, one module per backfill stage, and are merged below.
 """
 
 from datetime import date
@@ -20,23 +23,28 @@ from app.model_benchmarks.types import (
     BenchmarkScore,
     BenchmarkTrack,
     ModelBenchmarkCatalog,
-    ModelPricing,
     ModelRecord,
     ModelTier,
     Modality,
-    PriceState,
     PricingBand,
     ProviderRecord,
     ScoreDirection,
     SetupDetail,
     SourceReference,
-    TokenPrice,
     WeightsStatus,
+)
+from app.model_benchmarks import history
+from app.model_benchmarks.builders import (
+    not_applicable_pricing as _not_applicable_pricing,
+    not_reported_pricing as _not_reported_pricing,
+    reported_band as _reported_band,
+    reported_pricing as _reported_pricing,
+    reported_pricing_bands as _reported_pricing_bands,
+    source as _builder_source,
 )
 from app.model_benchmarks.validation import validate_catalog
 
 
-CATALOG_VERSION = "2026-12-05"
 PRIOR_VERIFIED_AT = date(2026, 8, 15)
 AUGUST_AUDIT_AT = date(2026, 8, 29)
 LAST_VERIFIED_AT = date(2026, 12, 5)
@@ -52,13 +60,8 @@ def _source(
     published_at: date | None,
     verified_at: date = PRIOR_VERIFIED_AT,
 ) -> SourceReference:
-    return SourceReference(
-        title=title,
-        publisher=publisher,
-        provider_id=provider_id,
-        url=url,
-        published_at=published_at,
-        verified_at=verified_at,
+    return _builder_source(
+        title, publisher, provider_id, url, published_at, verified_at=verified_at
     )
 
 
@@ -227,79 +230,6 @@ BABYVISION_SOURCE = _source(
     date(2026, 1, 10),
     verified_at=LAST_VERIFIED_AT,
 )
-
-
-def _reported_pricing(
-    source: SourceReference,
-    input_price: float,
-    cached_input_price: float | None,
-    output_price: float,
-    condition: str = "Standard direct API price per 1 million tokens",
-) -> ModelPricing:
-    return ModelPricing(
-        status=PriceState.REPORTED,
-        source=source,
-        bands=(
-            PricingBand(
-                band_id="standard",
-                label="Standard",
-                condition=condition,
-                is_base=True,
-                input=TokenPrice(
-                    status=PriceState.REPORTED, usd_per_million=input_price
-                ),
-                cached_input=(
-                    TokenPrice(
-                        status=PriceState.REPORTED, usd_per_million=cached_input_price
-                    )
-                    if cached_input_price is not None
-                    else TokenPrice(status=PriceState.NOT_REPORTED)
-                ),
-                output=TokenPrice(
-                    status=PriceState.REPORTED, usd_per_million=output_price
-                ),
-            ),
-        ),
-    )
-
-
-def _not_reported_pricing(source: SourceReference, note: str) -> ModelPricing:
-    return ModelPricing(status=PriceState.NOT_REPORTED, source=source, note=note)
-
-
-def _not_applicable_pricing(source: SourceReference, note: str) -> ModelPricing:
-    return ModelPricing(status=PriceState.NOT_APPLICABLE, source=source, note=note)
-
-
-def _reported_pricing_bands(
-    source: SourceReference, bands: tuple[PricingBand, ...]
-) -> ModelPricing:
-    return ModelPricing(status=PriceState.REPORTED, source=source, bands=bands)
-
-
-def _reported_band(
-    band_id: str,
-    label: str,
-    condition: str,
-    input_price: float,
-    cached_input_price: float | None,
-    output_price: float,
-    *,
-    is_base: bool = False,
-) -> PricingBand:
-    return PricingBand(
-        band_id=band_id,
-        label=label,
-        condition=condition,
-        is_base=is_base,
-        input=TokenPrice(status=PriceState.REPORTED, usd_per_million=input_price),
-        cached_input=(
-            TokenPrice(status=PriceState.REPORTED, usd_per_million=cached_input_price)
-            if cached_input_price is not None
-            else TokenPrice(status=PriceState.NOT_REPORTED)
-        ),
-        output=TokenPrice(status=PriceState.REPORTED, usd_per_million=output_price),
-    )
 
 
 
@@ -1047,6 +977,9 @@ PROVIDERS = (
     ProviderRecord(
         id="minimax", display_name="MiniMax", website="https://www.minimax.io/"
     ),
+    # History-only providers: their models appear only as archived records.
+    ProviderRecord(id="mistral", display_name="Mistral AI", website="https://mistral.ai/"),
+    ProviderRecord(id="cohere", display_name="Cohere", website="https://cohere.com/"),
 )
 
 
@@ -4135,13 +4068,17 @@ SCORES = (
 )
 
 
+# Current records keep their own verified dates; the catalog date also covers
+# the latest history stage.
+CATALOG_VERIFIED_AT = max((LAST_VERIFIED_AT, *history.STAGE_DATES))
+
 CATALOG = ModelBenchmarkCatalog(
-    catalog_version=CATALOG_VERSION,
-    last_verified_at=LAST_VERIFIED_AT,
+    catalog_version=CATALOG_VERIFIED_AT.isoformat(),
+    last_verified_at=CATALOG_VERIFIED_AT,
     providers=PROVIDERS,
-    models=MODELS,
-    benchmarks=BENCHMARKS,
-    scores=SCORES,
+    models=MODELS + history.MODELS,
+    benchmarks=BENCHMARKS + history.BENCHMARKS,
+    scores=SCORES + history.SCORES,
 )
 
 validate_catalog(CATALOG)

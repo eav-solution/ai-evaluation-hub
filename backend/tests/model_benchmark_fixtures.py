@@ -35,6 +35,7 @@ PROVIDER_IDS = (
     "moonshot",
     "minimax",
 )
+HISTORY_ONLY_IDS = ("mistral", "cohere")
 CATALOG_DATE = date(2026, 7, 13)
 
 
@@ -76,7 +77,7 @@ def make_valid_catalog() -> ModelBenchmarkCatalog:
             display_name=provider_id.title(),
             website=f"https://{provider_id}.example.com",
         )
-        for provider_id in PROVIDER_IDS
+        for provider_id in (*PROVIDER_IDS, *HISTORY_ONLY_IDS)
     )
     models = tuple(
         ModelRecord(
