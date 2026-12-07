@@ -224,7 +224,7 @@ export function PrivateBenchmarkCatalog(): ReactNode {
         </div>
       ) : (
         <p className="model-benchmark-tier-empty" role="status">
-          No private results yet. Add them in <code>backend/app/model_benchmarks/private_catalog.py</code>.
+          No private results yet.
         </p>
       )}
       <PrivateDetails selection={selection} onClose={() => setSelection(null)} />

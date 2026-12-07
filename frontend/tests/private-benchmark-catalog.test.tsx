@@ -143,7 +143,7 @@ describe("PrivateBenchmarkCatalog", () => {
     mockApi({...privateCatalog, configurations: [], results: []});
     render(<PrivateBenchmarkCatalog />);
     const empty = await screen.findByRole("status");
-    expect(empty.textContent).toBe("No private results yet. Add them in backend/app/model_benchmarks/private_catalog.py.");
+    expect(empty.textContent).toBe("No private results yet.");
   });
 
   it("shows the empty state for a track without results", async () => {

@@ -145,11 +145,6 @@ export function ModelBenchmarkCatalog(): ReactNode {
   return (
     <section className="model-benchmark-catalog" aria-label="Model benchmarks">
       <div className="model-benchmark-controls">
-        <div className="model-benchmark-catalog-meta">
-          <span>Catalog version: {catalog.catalog_version}</span>
-          <span>Last verified: {catalog.last_verified_at}</span>
-          {isReviewNeeded(catalog.last_verified_at) && <span className="benchmark-review-needed">Review needed</span>}
-        </div>
         <div className="model-benchmark-view-tabs" role="group" aria-label="Benchmark view">
           {views.map((item) => (
             <button
@@ -181,6 +176,11 @@ export function ModelBenchmarkCatalog(): ReactNode {
               onChange={(event) => setFilters((current) => ({...current, query: event.target.value}))}
             />
           </label>
+        </div>
+        <div className="model-benchmark-catalog-meta">
+          <span>Catalog version: {catalog.catalog_version}</span>
+          <span>Last verified: {catalog.last_verified_at}</span>
+          {isReviewNeeded(catalog.last_verified_at) && <span className="benchmark-review-needed">Review needed</span>}
         </div>
       </div>
 
