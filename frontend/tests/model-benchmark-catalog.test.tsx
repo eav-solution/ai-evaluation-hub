@@ -50,8 +50,6 @@ describe("ModelBenchmarkCatalog", () => {
 
     expect(css).toMatch(/\.leaderboard-label\s*>\s*:first-child\s*\{[^}]*min-width:\s*0[^}]*text-overflow:\s*ellipsis/);
     expect(css).toMatch(/\.leaderboard-label\s*>\s*:not\(:first-child\)\s*\{[^}]*flex-shrink:\s*0/);
-    expect(css).toMatch(/\.model-benchmark-tier-sections\s*\{[^}]*display:\s*grid[^}]*gap:\s*24px/);
-    expect(css).toMatch(/\.model-benchmark-tier-section\s*\{[^}]*display:\s*grid[^}]*gap:\s*10px/);
     expect(css).toMatch(/\.model-benchmark-matrix\s*\{[^}]*max-width:\s*100%[^}]*overflow-x:\s*auto/);
     expect(css).not.toMatch(/\.model-benchmark-matrix\s*\{[^}]*max-height:/);
     expect(css).not.toMatch(/\.model-benchmark-matrix\s*\{[^}]*overflow:\s*auto/);

@@ -127,7 +127,7 @@ export function PrivateBenchmarkCatalog(): ReactNode {
             key: configuration.id,
             rank,
             label: <span title={text}>{text}</span>,
-            badges: <span className="leaderboard-older-marker">{configuration.precision}</span>,
+            badges: <span className="leaderboard-muted">{configuration.precision}</span>,
             value: result.value,
             unit: benchmark.unit,
             barPercent: barPercent(result.value, benchmark),
