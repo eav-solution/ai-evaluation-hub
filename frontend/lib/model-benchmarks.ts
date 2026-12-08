@@ -359,3 +359,9 @@ export function barPercent(
 export function directionLabel(direction: ScoreDirection): "higher is better" | "lower is better" {
   return direction === "higher_is_better" ? "higher is better" : "lower is better";
 }
+
+export const TIERS: Record<ModelTier, {letter: string; name: string}> = {
+  frontier: {letter: "F", name: "Frontier"},
+  mid_range: {letter: "M", name: "Mid-range"},
+  lite: {letter: "L", name: "Lite"},
+};

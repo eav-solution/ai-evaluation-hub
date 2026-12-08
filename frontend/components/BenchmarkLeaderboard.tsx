@@ -8,6 +8,7 @@ import {
   directionLabel,
   groupBenchmarksByCategory,
   isArchived,
+  TIERS,
   type BenchmarkDefinition,
   type ModelTier,
 } from "@/lib/model-benchmarks";
@@ -28,12 +29,6 @@ export type LeaderboardRow = {
 export type LeaderboardEntry = {benchmark: BenchmarkDefinition; rows: LeaderboardRow[]};
 
 const TOP_N = 5;
-
-const TIERS: Record<ModelTier, {letter: string; name: string}> = {
-  frontier: {letter: "F", name: "Frontier"},
-  mid_range: {letter: "M", name: "Mid-range"},
-  lite: {letter: "L", name: "Lite"},
-};
 
 export function TierBadge({tier}: {tier: ModelTier}): ReactNode {
   const {letter, name} = TIERS[tier];
