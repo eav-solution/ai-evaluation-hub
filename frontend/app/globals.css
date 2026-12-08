@@ -317,6 +317,7 @@ pre { word-break: break-word; white-space: pre-wrap; font-size: 12px; }
 .model-benchmark-matrix tbody th > span { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; font-weight: 500; line-height: 1.3; text-transform: none; }
 .model-benchmark-matrix tbody th > span:nth-of-type(2) { color: var(--subtle); }
 .model-benchmark-matrix td { color: var(--muted); white-space: nowrap; }
+.model-benchmark-matrix .model-benchmark-year-row th { position: static; background: #f3f2ff; color: var(--primary-dark); font-size: 12px; letter-spacing: .04em; text-align: left; }
 .model-benchmark-score-button { min-height: 30px; border-color: transparent; background: #f1f1fa; box-shadow: none; color: var(--primary-dark); font-size: 12px; padding: 6px 8px; }
 .model-benchmark-score-button:hover:not(:disabled) { border-color: #cbc9ed; background: var(--soft); box-shadow: none; }
 .model-benchmark-sort-button { min-width: 26px; min-height: 26px; margin: 5px 4px 0 0; border-color: transparent; background: transparent; box-shadow: none; color: var(--primary-dark); font-size: 15px; line-height: 1; padding: 3px; }

@@ -241,15 +241,32 @@ describe("Leaderboard views", () => {
     expect(screen.queryByRole("article")).not.toBeInTheDocument();
   });
 
-  it("renders Specs & Pricing as one table of current then older models", async () => {
+  it("renders Specs & Pricing as one table: current models by name, then older models under year rows", async () => {
     const user = await renderCatalog(archivedCatalog);
-    await user.click(group("Older models").getByRole("button", {name: /^All/}));
     await user.click(screen.getByRole("button", {name: "Specs & Pricing"}));
+    expect(modelsIn(screen.getByRole("table"))).toEqual([
+      "Claude Test Frontier", "Claude Test Mid-range", "GPT Test Frontier", "GPT Test Lite",
+    ]);
+    expect(screen.queryByRole("columnheader", {name: "2025"})).not.toBeInTheDocument();
+
+    await user.click(group("Older models").getByRole("button", {name: /^All/}));
 
     expect(screen.getAllByRole("table")).toHaveLength(1);
+    expect(screen.getByRole("columnheader", {name: "2025"})).toBeInTheDocument();
     expect(modelsIn(screen.getByRole("table"))).toEqual([
-      "GPT Test Frontier", "GPT Test Lite", "Claude Test Frontier", "Claude Test Mid-range", "GPT Old Frontier", "GPT Old Lite",
+      "Claude Test Frontier", "Claude Test Mid-range", "GPT Test Frontier", "GPT Test Lite", "GPT Old Frontier", "GPT Old Lite",
     ]);
+  });
+
+  it("applies the tier and provider filters to Specs & Pricing", async () => {
+    const user = await renderCatalog();
+    await user.click(screen.getByRole("button", {name: "Specs & Pricing"}));
+
+    await user.click(group("Tier").getByRole("button", {name: "Frontier"}));
+    expect(modelsIn(screen.getByRole("table"))).toEqual(["Claude Test Frontier", "GPT Test Frontier"]);
+
+    await user.selectOptions(screen.getByLabelText("Provider"), "openai");
+    expect(modelsIn(screen.getByRole("table"))).toEqual(["GPT Test Frontier"]);
   });
 });
 

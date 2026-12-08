@@ -6,7 +6,7 @@ import type {ReactNode} from "react";
 import {BenchmarkInfoModal} from "@/components/BenchmarkInfoModal";
 import {ModelBenchmarkDetails, type DetailSelection} from "@/components/ModelBenchmarkDetails";
 import {BenchmarkLeaderboard, TierBadge, type LeaderboardEntry} from "@/components/BenchmarkLeaderboard";
-import {ModelBenchmarkMatrix} from "@/components/ModelBenchmarkMatrix";
+import {ModelSpecsTable} from "@/components/ModelBenchmarkMatrix";
 import {api} from "@/lib/api";
 import {
   benchmarksWithResults,
@@ -242,17 +242,10 @@ export function ModelBenchmarkCatalog(): ReactNode {
       {models.included.length === 0 ? (
         <p className="model-benchmark-tier-empty" role="status">No models match these filters</p>
       ) : view === "specs" ? (
-        // Interim: Task 4 replaces this with the specs comparison view.
-        <ModelBenchmarkMatrix
-          view="specs"
-          models={models.included}
+        <ModelSpecsTable
+          current={[...models.current].sort((left, right) => left.display_name.localeCompare(right.display_name))}
+          older={groupByReleaseYear(models.included.filter(isArchived))}
           providers={catalog.providers}
-          benchmarks={[]}
-          scores={catalog.scores}
-          sort={null}
-          onSort={() => undefined}
-          onOpenInfo={setInfoBenchmark}
-          onSelectScore={setDetailSelection}
           onSelectModel={setDetailSelection}
         />
       ) : (
