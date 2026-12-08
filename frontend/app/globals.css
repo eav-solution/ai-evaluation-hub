@@ -467,3 +467,22 @@ button.metric-info-close { position: absolute; top: 15px; right: 16px; width: 30
 .private-benchmark-delta { display: block; color: var(--muted); font-size: 11.5px; }
 .private-benchmark-delta.favorable { color: #1a7f45; }
 .private-benchmark-delta.unfavorable { color: #b3261e; }
+
+.leaderboard-sections { display: grid; gap: 24px; }
+.leaderboard-section { display: grid; gap: 10px; }
+.leaderboard-section > h2 { margin: 0; font-size: 17px; }
+.leaderboard-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.leaderboard-card { display: grid; align-content: start; gap: 10px; min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: #fff; padding: 14px; }
+.leaderboard-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.leaderboard-card-header h3 { margin: 0; font-size: 14px; }
+.leaderboard-card-header p { margin: 3px 0 0; color: var(--muted); font-size: 11px; }
+.leaderboard-empty { margin: 0; color: var(--muted); font-size: 12px; }
+.leaderboard-rows { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.leaderboard-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.leaderboard-rank { color: var(--muted); font-size: 12px; font-weight: 700; text-align: right; }
+.leaderboard-main { display: grid; gap: 4px; min-width: 0; }
+.leaderboard-label { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.leaderboard-bar-track { height: 6px; border-radius: 999px; background: #eef0f3; overflow: hidden; }
+.leaderboard-bar { height: 100%; border-radius: 999px; background: var(--primary); }
+.leaderboard-tier-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; border-radius: 999px; background: #f1f1fa; color: var(--primary-dark); font-size: 10.5px; font-weight: 750; padding: 2px 6px; }
+.leaderboard-toggle { justify-self: start; min-height: 30px; font-size: 12px; padding: 5px 9px; }
