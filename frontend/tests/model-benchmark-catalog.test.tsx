@@ -245,12 +245,12 @@ describe("Leaderboard views", () => {
     expect(modelsIn(screen.getByRole("table"))).toEqual([
       "Claude Test Frontier", "Claude Test Mid-range", "GPT Test Frontier", "GPT Test Lite",
     ]);
-    expect(screen.queryByRole("columnheader", {name: "2025"})).not.toBeInTheDocument();
+    expect(screen.queryByRole("rowheader", {name: "2025"})).not.toBeInTheDocument();
 
     await user.click(group("Older models").getByRole("button", {name: /^All/}));
 
     expect(screen.getAllByRole("table")).toHaveLength(1);
-    expect(screen.getByRole("columnheader", {name: "2025"})).toBeInTheDocument();
+    expect(screen.getByRole("rowheader", {name: "2025"})).toBeInTheDocument();
     expect(modelsIn(screen.getByRole("table"))).toEqual([
       "Claude Test Frontier", "Claude Test Mid-range", "GPT Test Frontier", "GPT Test Lite", "GPT Old Frontier", "GPT Old Lite",
     ]);
@@ -307,7 +307,7 @@ describe("Older models", () => {
 
     await user.selectOptions(screen.getByLabelText("Provider"), "mistral");
     expect(screen.getByText("This provider has only older models.")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("No models match these filters");
+    expect(screen.queryByText("No models match these filters")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", {name: "Show older models"}));
 

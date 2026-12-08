@@ -60,7 +60,7 @@ export function ModelSpecsTable({
           {current.map(renderRow)}
           {older.map((group) => [
             <tr key={`year-${group.year}`} className="model-benchmark-year-row">
-              <th scope="col" colSpan={columnCount}>{group.year}</th>
+              <th scope="rowgroup" colSpan={columnCount}>{group.year}</th>
             </tr>,
             ...group.models.map(renderRow),
           ])}

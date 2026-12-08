@@ -56,7 +56,7 @@ describe("ModelSpecsTable", () => {
     const [first, second] = catalog.models;
     renderTable([first], [{year: "2025", models: [second]}]);
 
-    const heading = screen.getByRole("columnheader", {name: "2025"});
+    const heading = screen.getByRole("rowheader", {name: "2025"});
     expect(heading).toHaveAttribute("colSpan", "10");
     const rows = screen.getAllByRole("row");
     const headingIndex = rows.indexOf(heading.closest("tr")!);

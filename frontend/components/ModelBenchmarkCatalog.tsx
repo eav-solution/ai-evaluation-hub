@@ -240,7 +240,7 @@ export function ModelBenchmarkCatalog(): ReactNode {
         </p>
       )}
       {models.included.length === 0 ? (
-        <p className="model-benchmark-tier-empty" role="status">No models match these filters</p>
+        providerOnlyOlder ? null : <p className="model-benchmark-tier-empty" role="status">No models match these filters</p>
       ) : view === "specs" ? (
         <ModelSpecsTable
           current={[...models.current].sort((left, right) => left.display_name.localeCompare(right.display_name))}
