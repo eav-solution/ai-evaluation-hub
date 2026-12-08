@@ -36,34 +36,44 @@ afterEach(() => {
 
 async function renderLoaded() {
   render(<PrivateBenchmarkCatalog />);
-  return screen.findByRole("region", {name: "Current models"});
+  return screen.findByRole("article", {name: /MMLU-Pro/});
 }
 
-const cell = (name: RegExp | string) => screen.getByRole("button", {name}).closest("td") as HTMLElement;
+const cell = (name: RegExp | string) => screen.getByRole("button", {name}).closest("li") as HTMLElement;
 
 describe("PrivateBenchmarkCatalog", () => {
-  it("shows loading, then one row per configuration with model, provider, label and precision", async () => {
+  it("shows loading, then a card per benchmark with one ranked row per configuration", async () => {
     render(<PrivateBenchmarkCatalog />);
     expect(screen.getByText("Loading private benchmarks…")).toBeInTheDocument();
-    const current = await screen.findByRole("region", {name: "Current models"});
+    const card = await screen.findByRole("article", {name: /MMLU-Pro/});
     expect(api).toHaveBeenCalledWith("/api/model-benchmarks");
     expect(api).toHaveBeenCalledWith("/api/model-benchmarks/private");
 
-    const rows = within(current).getAllByRole("row").slice(1);
-    expect(rows).toHaveLength(3);
-    const header = within(rows[0]).getByRole("rowheader");
-    expect(header).toHaveTextContent("GPT Test Frontier");
-    expect(header).toHaveTextContent("OpenAI");
-    expect(header).toHaveTextContent("BF16 reference");
-    expect(header).toHaveTextContent("BF16");
-    expect(within(rows[1]).getByRole("rowheader")).toHaveTextContent("FP8 vLLM");
-    expect(within(rows[2]).getByRole("rowheader")).toHaveTextContent("GPT Test Lite");
+    const rows = within(card).getAllByRole("listitem");
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toHaveTextContent("GPT Test Frontier · BF16 reference");
+    expect(rows[0]).toHaveTextContent("BF16");
+    expect(rows[1]).toHaveTextContent("GPT Test Frontier · FP8 vLLM");
+    expect(rows[1]).toHaveTextContent("FP8");
+    expect(rows[3]).toHaveTextContent("GPT Test Lite · INT4");
+  });
+
+  it("ranks best first with ties sharing a rank", async () => {
+    const card = await renderLoaded();
+    const rows = within(card).getAllByRole("listitem");
+    expect(rows.map((row) => row.querySelector(".leaderboard-rank")?.textContent)).toEqual(["1", "1", "3", "4"]);
+    expect(rows[2]).toHaveTextContent("GPT Old Frontier · FP16");
+  });
+
+  it("puts the full label in a title for truncation", async () => {
+    const card = await renderLoaded();
+    expect(within(card).getByTitle("GPT Test Lite · INT4")).toBeInTheDocument();
   });
 
   it("shows the private value, the public score and signed delta, or Public —", async () => {
     await renderLoaded();
-    expect(cell(/SWE-bench Pro result for GPT Test Frontier FP8 vLLM/)).toHaveTextContent("70.8 percentPublic 71.2 (−0.4)");
-    expect(cell(/Terminal-Bench 2.1 result for GPT Test Frontier FP8 vLLM/)).toHaveTextContent("55 percentPublic —");
+    expect(cell(/SWE-bench Pro result for GPT Test Frontier FP8 vLLM/)).toHaveTextContent("Public 71.2 (−0.4)");
+    expect(cell(/Terminal-Bench 2.1 result for GPT Test Frontier FP8 vLLM/)).toHaveTextContent("Public —");
   });
 
   it("marks the smaller private value favourable on a lower-is-better benchmark", async () => {
@@ -102,41 +112,41 @@ describe("PrivateBenchmarkCatalog", () => {
     expect(delta).toHaveClass("unfavorable");
   });
 
-  it("lists configurations of archived models under Older models with their public delta", async () => {
-    await renderLoaded();
-    const older = screen.getByRole("region", {name: "Older models"});
-    expect(within(older).getByRole("rowheader")).toHaveTextContent("GPT Old Frontier");
-    expect(within(older).getByText(/Public 70/)).toHaveTextContent("(+1.0)");
-    expect(within(older).queryByText("GPT Test Lite")).toBeNull();
+  it("includes archived-model configurations with their public delta", async () => {
+    const card = await renderLoaded();
+    const row = within(card).getByText(/GPT Old Frontier/).closest("li") as HTMLElement;
+    expect(within(row).getByText(/Public 70/)).toHaveTextContent("(+1.0)");
   });
 
-  it("shows an archived benchmark column for a current model with the Archived marker", async () => {
+  it("marks an archived benchmark card with Archived", async () => {
     await renderLoaded();
-    const current = screen.getByRole("region", {name: "Current models"});
-    const header = within(current).getByRole("columnheader", {name: /Old Bench/});
-    expect(within(header).getByText("Archived")).toBeInTheDocument();
-    expect(within(screen.getByRole("region", {name: "Older models"})).queryByRole("columnheader", {name: /Old Bench/})).toBeNull();
+    const card = screen.getByRole("article", {name: /Old Bench/});
+    expect(within(card).getByText("Archived")).toBeInTheDocument();
   });
 
-  it("limits columns to benchmarks with results on the track and switches with the view", async () => {
+  it("limits cards to benchmarks with results on the track and switches with the view", async () => {
     const user = userEvent.setup();
-    const current = await renderLoaded();
-    expect(within(current).queryByRole("columnheader", {name: /CharXiv/})).toBeNull();
-    expect(within(current).queryByRole("columnheader", {name: /MMMU-Pro/})).toBeNull();
-    expect(within(current).getByRole("columnheader", {name: /MMLU-Pro/})).toBeInTheDocument();
+    await renderLoaded();
+    expect(screen.queryByRole("article", {name: /CharXiv/})).toBeNull();
+    expect(screen.queryByRole("article", {name: /MMMU-Pro/})).toBeNull();
     await user.click(screen.getByRole("button", {name: "Multimodal"}));
-    const next = screen.getByRole("region", {name: "Current models"});
-    expect(within(next).getByRole("columnheader", {name: /MMMU-Pro/})).toBeInTheDocument();
-    expect(within(next).queryByRole("columnheader", {name: /MMLU-Pro/})).toBeNull();
-    expect(screen.queryByRole("region", {name: "Older models"})).toBeNull();
+    expect(screen.getByRole("article", {name: /MMMU-Pro/})).toBeInTheDocument();
+    expect(screen.queryByRole("article", {name: /MMLU-Pro/})).toBeNull();
   });
 
   it("filters by provider and search", async () => {
     const user = userEvent.setup();
     await renderLoaded();
     await user.type(screen.getByLabelText("Search full model name"), "lite");
-    expect(screen.queryByText("FP8 vLLM")).toBeNull();
-    expect(screen.getAllByText("INT4").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/FP8 vLLM/)).toBeNull();
+    expect(screen.getAllByText(/GPT Test Lite · INT4/).length).toBeGreaterThan(0);
+  });
+
+  it("shows the whole-view empty state when no configuration matches the filters", async () => {
+    const user = userEvent.setup();
+    await renderLoaded();
+    await user.type(screen.getByLabelText("Search full model name"), "zzzz");
+    expect(screen.getByRole("status")).toHaveTextContent("No models match these filters");
   });
 
   it("shows the empty state when there are no results", async () => {
@@ -165,7 +175,7 @@ describe("PrivateBenchmarkCatalog", () => {
     vi.mocked(api).mockClear();
     mockApi();
     await user.click(screen.getByRole("button", {name: "Retry"}));
-    expect(await screen.findByRole("region", {name: "Current models"})).toBeInTheDocument();
+    expect(await screen.findByRole("article", {name: /MMLU-Pro/})).toBeInTheDocument();
     expect(api).toHaveBeenCalledTimes(2);
   });
 
