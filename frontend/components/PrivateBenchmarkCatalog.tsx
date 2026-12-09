@@ -126,6 +126,7 @@ export function PrivateBenchmarkCatalog(): ReactNode {
           return {
             key: configuration.id,
             rank,
+            name: text,
             label: <span title={text}>{text}</span>,
             badges: <span className="leaderboard-muted">{configuration.precision}</span>,
             value: result.value,

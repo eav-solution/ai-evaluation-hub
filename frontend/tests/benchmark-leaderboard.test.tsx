@@ -20,6 +20,7 @@ function bench(id: string, category: BenchmarkDefinition["category"], extra: Par
 function rows(count: number, onSelectScore = vi.fn()): LeaderboardRow[] {
   return Array.from({length: count}, (_, i) => ({
     key: `m${i}`,
+    name: `Model ${i}`,
     rank: i + 1,
     label: `Model ${i}`,
     value: 68 - i,

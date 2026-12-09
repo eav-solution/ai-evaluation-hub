@@ -473,6 +473,10 @@ button.metric-info-close { position: absolute; top: 15px; right: 16px; width: 30
 .leaderboard-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .leaderboard-card-header h3 { margin: 0; font-size: 14px; }
 .leaderboard-card-header p { margin: 3px 0 0; color: var(--muted); font-size: 11px; }
+.leaderboard-card-actions { display: flex; flex-shrink: 0; align-items: flex-start; }
+.leaderboard-chart-trigger { display: inline-grid; place-items: center; }
+.leaderboard-chart { min-width: 0; }
+.leaderboard-chart-caption { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
 .leaderboard-empty { margin: 0; color: var(--muted); font-size: 12px; }
 .leaderboard-rows { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .leaderboard-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 8px; }

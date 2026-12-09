@@ -132,6 +132,7 @@ export function ModelBenchmarkCatalog(): ReactNode {
             return {
               key: model.id,
               rank,
+              name: model.display_name,
               label: (
                 <button
                   type="button"

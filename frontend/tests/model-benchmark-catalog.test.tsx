@@ -199,6 +199,18 @@ describe("Leaderboard views", () => {
     expect(within(card("MMLU-Pro")).getByText("GPT Test Lite").closest("button")).toHaveAttribute("title", "GPT Test Lite");
   });
 
+  it("opens a chart popup for one benchmark with the listed models, and closes it", async () => {
+    const user = await renderCatalog();
+
+    await user.click(screen.getByRole("button", {name: "Chart MMLU-Pro"}));
+    const chart = screen.getByRole("dialog", {name: "MMLU-Pro"});
+    expect(within(chart).getByText(/^3 shown/)).toBeInTheDocument();
+
+    await user.click(within(chart).getByRole("button", {name: "Close chart"}));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", {name: "Chart MMLU-Pro"})).toHaveFocus();
+  });
+
   it("ranks the lowest value first on a lower-is-better benchmark", async () => {
     await renderCatalog({
       ...catalog,

@@ -1,9 +1,12 @@
 "use client";
 
-import {useId, useState} from "react";
+import {useEffect, useId, useRef, useState} from "react";
 import type {ReactNode} from "react";
 
+import {Bar, BarChart, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis} from "recharts";
+
 import {BenchmarkInfoButton} from "@/components/BenchmarkInfoModal";
+import {DetailsDialog} from "@/components/ModelBenchmarkDetails";
 import {
   directionLabel,
   groupBenchmarksByCategory,
@@ -16,6 +19,8 @@ import {
 export type LeaderboardRow = {
   key: string;
   rank: number;
+  /** Plain-text name, used as the axis label in the chart popup. */
+  name: string;
   label: ReactNode;
   badges?: ReactNode;
   value: number;
@@ -40,10 +45,47 @@ export function TierBadge({tier}: {tier: ModelTier}): ReactNode {
   );
 }
 
+/** Popup bar chart of every row of one benchmark, in ranked order. */
+function LeaderboardChart({entry, onClose}: {entry: LeaderboardEntry; onClose: () => void}): ReactNode {
+  const {benchmark, rows} = entry;
+  const id = useId();
+  return (
+    <DetailsDialog labelledBy={`${id}-chart-title`} onClose={onClose}>
+      <header className="model-benchmark-details-header">
+        <div>
+          <h2 id={`${id}-chart-title`}>{benchmark.display_name}</h2>
+          <p className="leaderboard-chart-caption">{rows.length} shown · {benchmark.unit} · {directionLabel(benchmark.direction)}</p>
+        </div>
+        <button type="button" className="benchmark-details-close" onClick={onClose} aria-label="Close chart">Close</button>
+      </header>
+      <div className="leaderboard-chart" style={{height: rows.length * 30 + 40}}>
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={rows} layout="vertical" margin={{top: 0, right: 48, bottom: 0, left: 0}}>
+            <XAxis type="number" tick={{fontSize: 11}} />
+            <YAxis type="category" dataKey="name" width={190} interval={0} tick={{fontSize: 12}} />
+            <Tooltip cursor={{fill: "#f3f4fb"}} formatter={(value) => [`${value} ${benchmark.unit}`, benchmark.display_name]} />
+            <Bar dataKey="value" fill="var(--primary)" radius={[0, 4, 4, 0]} isAnimationActive={false}>
+              <LabelList dataKey="value" position="right" fontSize={11} />
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+    </DetailsDialog>
+  );
+}
+
 function LeaderboardCard({entry, onOpenInfo}: {entry: LeaderboardEntry; onOpenInfo: (b: BenchmarkDefinition) => void}): ReactNode {
   const {benchmark, rows} = entry;
   const id = useId();
   const [expanded, setExpanded] = useState(false);
+  const [charting, setCharting] = useState(false);
+  const chartButtonRef = useRef<HTMLButtonElement>(null);
+  const wasCharting = useRef(false);
+  // Return focus only after the modal has unmounted: while it is open the button is inert.
+  useEffect(() => {
+    if (!charting && wasCharting.current) chartButtonRef.current?.focus();
+    wasCharting.current = charting;
+  }, [charting]);
   const visible = expanded ? rows : rows.slice(0, TOP_N);
 
   return (
@@ -56,7 +98,23 @@ function LeaderboardCard({entry, onOpenInfo}: {entry: LeaderboardEntry; onOpenIn
           </h3>
           <p>{benchmark.unit} · {directionLabel(benchmark.direction)}</p>
         </div>
-        <BenchmarkInfoButton benchmark={benchmark} onOpen={onOpenInfo} />
+        <div className="leaderboard-card-actions">
+          {rows.length > 0 && (
+            <button
+              ref={chartButtonRef}
+              type="button"
+              className="benchmark-info-trigger leaderboard-chart-trigger"
+              aria-label={`Chart ${benchmark.display_name}`}
+              title="Show chart"
+              onClick={() => setCharting(true)}
+            >
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <path d="M2 14V8h3v6zm4.5 0V2h3v12zM11 14V5h3v9z" fill="currentColor" />
+              </svg>
+            </button>
+          )}
+          <BenchmarkInfoButton benchmark={benchmark} onOpen={onOpenInfo} />
+        </div>
       </header>
       {rows.length === 0 ? (
         <p className="leaderboard-empty">No scores match these filters</p>
@@ -89,6 +147,12 @@ function LeaderboardCard({entry, onOpenInfo}: {entry: LeaderboardEntry; onOpenIn
         >
           {expanded ? "Show less" : `Show all ${rows.length}`}
         </button>
+      )}
+      {charting && (
+        <LeaderboardChart
+          entry={entry}
+          onClose={() => setCharting(false)}
+        />
       )}
     </article>
   );
