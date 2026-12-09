@@ -105,7 +105,7 @@ describe("ModelBenchmarkDetails", () => {
 
     render(<ModelBenchmarkDetails selection={selection} onClose={onClose} />);
 
-    const panel = screen.getByRole("complementary", {name: "Benchmark details"});
+    const panel = screen.getByRole("dialog", {name: "Benchmark details"});
     expect(screen.getByRole("heading", {name: "Benchmark details"})).toHaveFocus();
     expect(within(panel).getByText(model.display_name)).toBeInTheDocument();
     expect(within(panel).getByText(provider.display_name)).toBeInTheDocument();
@@ -136,7 +136,7 @@ describe("ModelBenchmarkDetails", () => {
     openerB.focus();
     view.rerender(<ModelBenchmarkDetails selection={selectionB} onClose={onClose} />);
 
-    const panel = screen.getByRole("complementary", {name: "Benchmark details"});
+    const panel = screen.getByRole("dialog", {name: "Benchmark details"});
     expect(screen.getByRole("heading", {name: "Benchmark details"})).toHaveFocus();
     fireEvent.click(within(panel).getByRole("button", {name: "Close benchmark details"}));
     expect(onClose).toHaveBeenCalledOnce();
@@ -166,11 +166,34 @@ describe("ModelBenchmarkDetails", () => {
     opener.remove();
   });
 
+  it("opens as a modal popup that closes on a backdrop click and on Escape", () => {
+    const opener = document.createElement("button");
+    document.body.append(opener);
+    opener.focus();
+    const onClose = vi.fn();
+    const selection: DetailSelection = {kind: "score", model, provider, benchmark, score};
+    const view = render(<ModelBenchmarkDetails selection={selection} onClose={onClose} />);
+
+    const dialog = screen.getByRole("dialog", {name: "Benchmark details"});
+    expect(HTMLDialogElement.prototype.showModal).toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByText(model.display_name));
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.click(dialog);
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(opener).toHaveFocus();
+
+    view.rerender(<ModelBenchmarkDetails selection={{...selection}} onClose={onClose} />);
+    fireEvent(screen.getByRole("dialog", {name: "Benchmark details"}), new Event("cancel", {cancelable: true}));
+    expect(onClose).toHaveBeenCalledTimes(2);
+    opener.remove();
+  });
+
   it("shows every pricing band and official model metadata", () => {
     const selection: DetailSelection = {kind: "model", model, provider};
     render(<ModelBenchmarkDetails selection={selection} onClose={vi.fn()} />);
 
-    const panel = screen.getByRole("complementary", {name: "Benchmark details"});
+    const panel = screen.getByRole("dialog", {name: "Benchmark details"});
     expect(within(panel).getAllByText(model.release_date).length).toBeGreaterThan(0);
     expect(within(panel).getByText("1,000,000 tokens")).toBeInTheDocument();
     expect(within(panel).getByText("Text, Image")).toBeInTheDocument();

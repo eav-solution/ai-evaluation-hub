@@ -1,6 +1,6 @@
 "use client";
 
-import {useEffect, useRef} from "react";
+import {useEffect, useLayoutEffect, useRef} from "react";
 import type {ReactNode} from "react";
 
 import {
@@ -38,7 +38,7 @@ export function ModelBenchmarkDetails({
   if (!selection) return null;
 
   return (
-    <aside className="model-benchmark-details" aria-labelledby="benchmark-details-title" tabIndex={-1}>
+    <DetailsDialog labelledBy="benchmark-details-title" onClose={closeDetails}>
       <header className="model-benchmark-details-header">
         <h2 id="benchmark-details-title" ref={headingRef} tabIndex={-1}>Benchmark details</h2>
         <button type="button" className="benchmark-details-close" onClick={closeDetails} aria-label="Close benchmark details">
@@ -46,7 +46,42 @@ export function ModelBenchmarkDetails({
         </button>
       </header>
       {selection.kind === "score" ? <ScoreDetails selection={selection} /> : <ModelDetails selection={selection} />}
-    </aside>
+    </DetailsDialog>
+  );
+}
+
+/** Modal popup for details: opens while mounted; Escape or a click on the backdrop closes it. */
+export function DetailsDialog({
+  labelledBy,
+  onClose,
+  children,
+}: {
+  labelledBy: string;
+  onClose: () => void;
+  children: ReactNode;
+}): ReactNode {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="model-benchmark-details"
+      aria-labelledby={labelledBy}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="model-benchmark-details-body">{children}</div>
+    </dialog>
   );
 }
 
@@ -56,10 +91,17 @@ export function useDetailsFocus(selectionKey: string | null, onClose: () => void
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const isOpenRef = useRef(false);
 
+  // Layout effect: runs before DetailsDialog's showModal() effect moves focus into the popup,
+  // so the opener (not the popup's own Close button) is what gets remembered.
+  useLayoutEffect(() => {
+    if (selectionKey !== null) {
+      returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
+  }, [selectionKey]);
+
   useEffect(() => {
     if (selectionKey !== null) {
       isOpenRef.current = true;
-      returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       headingRef.current?.focus();
       return;
     }
@@ -72,10 +114,9 @@ export function useDetailsFocus(selectionKey: string | null, onClose: () => void
 
   function closeDetails() {
     onClose();
-    if (isOpenRef.current) {
-      isOpenRef.current = false;
-      returnFocusRef.current?.focus();
-    }
+    // While the modal is still open the opener is inert, so this can be a no-op in the browser;
+    // isOpenRef stays set so the effect restores focus once the selection clears and the dialog unmounts.
+    returnFocusRef.current?.focus();
   }
 
   return {headingRef, closeDetails};

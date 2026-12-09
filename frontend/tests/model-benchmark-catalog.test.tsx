@@ -109,13 +109,13 @@ describe("ModelBenchmarkCatalog", () => {
     await screen.findAllByText("GPT Test Frontier");
 
     await user.click(screen.getByRole("button", {name: "View MMLU-Pro score for GPT Test Frontier"}));
-    const scoreDetails = screen.getByRole("complementary", {name: "Benchmark details"});
+    const scoreDetails = screen.getByRole("dialog", {name: "Benchmark details"});
     expect(within(scoreDetails).getByText("Source provenance")).toBeInTheDocument();
     expect(within(scoreDetails).getByText("GPT Test Frontier")).toBeInTheDocument();
     await user.click(within(scoreDetails).getByRole("button", {name: "Close benchmark details"}));
 
     await user.click(screen.getByRole("button", {name: "View details for GPT Test Frontier"}));
-    const modelDetails = screen.getByRole("complementary", {name: "Benchmark details"});
+    const modelDetails = screen.getByRole("dialog", {name: "Benchmark details"});
     expect(within(modelDetails).getByText("Model specification")).toBeInTheDocument();
     expect(screen.getByRole("button", {name: "Text & Code"})).toHaveAttribute("aria-pressed", "true");
   });
@@ -130,7 +130,7 @@ describe("ModelBenchmarkCatalog", () => {
     await screen.findAllByText("GPT Test Frontier");
 
     await user.click(screen.getByRole("button", {name: "View details for GPT Test Frontier"}));
-    const modelDetails = screen.getByRole("complementary", {name: "Benchmark details"});
+    const modelDetails = screen.getByRole("dialog", {name: "Benchmark details"});
     expect(within(modelDetails).getByText("—")).toBeInTheDocument();
     expect(within(modelDetails).queryByText(/null/)).not.toBeInTheDocument();
   });
@@ -143,7 +143,7 @@ describe("ModelBenchmarkCatalog", () => {
 
     expect(screen.getAllByText("Review needed").length).toBeGreaterThan(0);
     await user.click(screen.getByRole("button", {name: "View details for GPT Test Frontier"}));
-    expect(within(screen.getByRole("complementary", {name: "Benchmark details"})).getAllByText("Review needed").length).toBeGreaterThan(0);
+    expect(within(screen.getByRole("dialog", {name: "Benchmark details"})).getAllByText("Review needed").length).toBeGreaterThan(0);
   });
 
   it("retries a failed catalog request and renders the recovered catalog without an overall score or rank", async () => {
@@ -169,7 +169,7 @@ function modelOrder(region: HTMLElement): string[] {
 const card = (name: string) => screen.getByRole("article", {name: new RegExp(`^${name}`)});
 const modelsIn = (region: HTMLElement) =>
   within(region).queryAllByRole("button", {name: /^View details for /}).map((button) => button.textContent ?? "");
-const group = (name: string) => within(screen.getByRole("group", {name}));
+const modelOptions = () => within(screen.getByLabelText("Models")).getAllByRole("option").map((option) => option.textContent);
 
 async function renderCatalog(payload = catalog) {
   vi.mocked(api).mockResolvedValue(payload);
@@ -180,15 +180,15 @@ async function renderCatalog(payload = catalog) {
 }
 
 describe("Leaderboard views", () => {
-  it("shows category sections with one card per current benchmark, and switches track", async () => {
+  it("shows category sections with one card per scored current benchmark, and switches track", async () => {
     const user = await renderCatalog();
 
-    expect(screen.getAllByRole("heading", {level: 2}).map((h) => h.textContent)).toEqual(["Coding · 2", "General knowledge · 1"]);
-    expect(screen.getAllByRole("article")).toHaveLength(3);
+    expect(screen.getAllByRole("heading", {level: 2}).map((h) => h.textContent)).toEqual(["General knowledge · 1"]);
+    expect(screen.getAllByRole("article")).toHaveLength(1);
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", {name: "Multimodal"}));
-    expect(screen.getAllByRole("heading", {level: 2}).map((h) => h.textContent)).toEqual(["Multimodal understanding · 3"]);
+    expect(screen.getAllByRole("heading", {level: 2}).map((h) => h.textContent)).toEqual(["Multimodal understanding · 1"]);
   });
 
   it("lists only scored models, best first, with ties sharing a rank", async () => {
@@ -211,12 +211,11 @@ describe("Leaderboard views", () => {
   it("filters rows by tier, provider and search", async () => {
     const user = await renderCatalog();
 
-    await user.click(group("Tier").getByRole("button", {name: "Lite"}));
-    expect(group("Tier").getByRole("button", {name: "Lite"})).toHaveAttribute("aria-pressed", "true");
+    await user.selectOptions(screen.getByLabelText("Tier"), "Lite");
     expect(modelsIn(card("MMLU-Pro"))).toEqual(["GPT Test Lite"]);
     expect(screen.queryByRole("button", {name: "View details for GPT Test Frontier"})).not.toBeInTheDocument();
 
-    await user.click(group("Tier").getByRole("button", {name: "All"}));
+    await user.selectOptions(screen.getByLabelText("Tier"), "All tiers");
     await user.selectOptions(screen.getByLabelText("Provider"), "openai");
     expect(modelsIn(card("MMLU-Pro"))).toEqual(["GPT Test Frontier", "GPT Test Lite"]);
 
@@ -224,10 +223,14 @@ describe("Leaderboard views", () => {
     expect(modelsIn(card("MMLU-Pro"))).toEqual(["GPT Test Lite"]);
   });
 
-  it("shows a card empty state when no listed model has a score", async () => {
-    await renderCatalog();
+  it("leaves out a card when no listed model has a score, and says so when no card is left", async () => {
+    const user = await renderCatalog();
 
-    expect(within(card("SWE-bench Pro")).getByText("No scores match these filters")).toBeInTheDocument();
+    expect(screen.queryByRole("article", {name: "SWE-bench Pro"})).not.toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText("Tier"), "Mid-range");
+    expect(screen.getByRole("status")).toHaveTextContent("No scores match these filters");
+    expect(screen.queryByRole("article")).not.toBeInTheDocument();
   });
 
   it("shows a whole-view empty state when no model matches", async () => {
@@ -247,7 +250,7 @@ describe("Leaderboard views", () => {
     ]);
     expect(screen.queryByRole("rowheader", {name: "2025"})).not.toBeInTheDocument();
 
-    await user.click(group("Older models").getByRole("button", {name: /^All/}));
+    await user.selectOptions(screen.getByLabelText("Models"), "all");
 
     expect(screen.getAllByRole("table")).toHaveLength(1);
     expect(screen.getByRole("rowheader", {name: "2025"})).toBeInTheDocument();
@@ -260,7 +263,7 @@ describe("Leaderboard views", () => {
     const user = await renderCatalog();
     await user.click(screen.getByRole("button", {name: "Specs & Pricing"}));
 
-    await user.click(group("Tier").getByRole("button", {name: "Frontier"}));
+    await user.selectOptions(screen.getByLabelText("Tier"), "Frontier");
     expect(modelsIn(screen.getByRole("table"))).toEqual(["Claude Test Frontier", "GPT Test Frontier"]);
 
     await user.selectOptions(screen.getByLabelText("Provider"), "openai");
@@ -268,38 +271,41 @@ describe("Leaderboard views", () => {
   });
 });
 
-describe("Older models", () => {
-  it("hides archived models and benchmarks by default, and adds them with All", async () => {
+describe("Models selector", () => {
+  it("shows current models by default, and adds older models and archived benchmarks with Current + older", async () => {
     const user = await renderCatalog(archivedCatalog);
 
-    expect(group("Older models").getAllByRole("button").map((b) => b.textContent)).toEqual(["None", "All (2)", "2025 (2)"]);
-    expect(group("Older models").getByRole("button", {name: "None"})).toHaveAttribute("aria-pressed", "true");
+    expect(modelOptions()).toEqual(["Current (4)", "Current + older (6)", "2025 (2)"]);
+    expect(screen.getByLabelText("Models")).toHaveValue("current");
     expect(screen.queryByText(/GPT Old/)).not.toBeInTheDocument();
     expect(screen.queryByRole("article", {name: /Old Bench/})).not.toBeInTheDocument();
 
-    await user.click(group("Older models").getByRole("button", {name: "All (2)"}));
+    await user.selectOptions(screen.getByLabelText("Models"), "all");
 
     expect(modelsIn(card("MMLU-Pro"))).toContain("GPT Old Frontier");
+    expect(modelsIn(card("MMLU-Pro"))).toContain("GPT Test Frontier");
     expect(within(card("MMLU-Pro")).getAllByText("Older · 2025").length).toBe(2);
     expect(within(card("Old Bench")).getByText("Archived")).toBeInTheDocument();
     expect(modelsIn(card("Old Bench"))).toEqual(["GPT Old Frontier"]);
   });
 
-  it("shows only the chosen year, and falls back to the newest remaining year when filters remove it", async () => {
+  it("shows only the models released in a chosen year, and keeps that year when filters empty it", async () => {
     const user = await renderCatalog(historyCatalog);
 
-    expect(group("Older models").getAllByRole("button").map((b) => b.textContent)).toEqual(["None", "All (5)", "2025 (2)", "2024 (1)", "2023 (2)"]);
-    await user.click(group("Older models").getByRole("button", {name: "2023 (2)"}));
+    expect(modelOptions()).toEqual(["Current (4)", "Current + older (9)", "2025 (2)", "2024 (1)", "2023 (2)"]);
+    await user.selectOptions(screen.getByLabelText("Models"), "2023");
     expect(modelsIn(card("MMLU-Pro"))).toContain("Mistral 2023");
     expect(modelsIn(card("Old Bench"))).toEqual(["GPT 2023 A"]);
     expect(screen.queryByRole("button", {name: "View details for GPT Old Frontier"})).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", {name: "View details for GPT Test Frontier"})).not.toBeInTheDocument();
 
-    await user.click(group("Older models").getByRole("button", {name: "2025 (2)"}));
+    await user.selectOptions(screen.getByLabelText("Models"), "2025");
     expect(modelsIn(card("MMLU-Pro"))).toContain("GPT Old Frontier");
 
     await user.selectOptions(screen.getByLabelText("Provider"), "mistral");
-    expect(group("Older models").getByRole("button", {name: "2023 (1)"})).toHaveAttribute("aria-pressed", "true");
-    expect(modelsIn(card("MMLU-Pro"))).toEqual(["Mistral 2023"]);
+    expect(screen.getByLabelText("Models")).toHaveValue("2025");
+    expect(modelOptions()).toEqual(["Current (0)", "Current + older (1)", "2023 (1)", "2025 (0)"]);
+    expect(screen.getByRole("status")).toHaveTextContent("No models match these filters");
   });
 
   it("hints when a provider has only older models, and Show older models reveals them", async () => {
@@ -311,7 +317,7 @@ describe("Older models", () => {
 
     await user.click(screen.getByRole("button", {name: "Show older models"}));
 
-    expect(group("Older models").getByRole("button", {name: /^All/})).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("Models")).toHaveValue("all");
     expect(modelsIn(card("MMLU-Pro"))).toEqual(["Mistral 2023"]);
     expect(screen.queryByText("This provider has only older models.")).not.toBeInTheDocument();
   });

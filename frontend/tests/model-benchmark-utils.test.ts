@@ -3,7 +3,6 @@ import {describe, expect, it} from "vitest";
 import {
   filterModels,
   groupByReleaseYear,
-  pickReleaseYear,
   releaseYear,
   formatContextWindow,
   formatTokenPrice,
@@ -122,13 +121,6 @@ describe("model benchmark utilities", () => {
       ["2025", ["b"]],
       ["2023", ["a", "c"]],
     ]);
-  });
-
-  it("picks the selected year when present, else the newest, and keeps All", () => {
-    expect(pickReleaseYear("2023", ["2025", "2023"])).toBe("2023");
-    expect(pickReleaseYear("2019", ["2025", "2023"])).toBe("2025");
-    expect(pickReleaseYear("", ["2025", "2023"])).toBe("2025");
-    expect(pickReleaseYear("all", ["2025", "2023"])).toBe("all");
   });
 });
 

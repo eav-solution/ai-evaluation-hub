@@ -183,7 +183,7 @@ describe("PrivateBenchmarkCatalog", () => {
     const user = userEvent.setup();
     await renderLoaded();
     await user.click(screen.getByRole("button", {name: /SWE-bench Pro result for GPT Test Frontier FP8 vLLM/}));
-    const panel = await screen.findByRole("complementary");
+    const panel = await screen.findByRole("dialog", {name: "Benchmark details"});
     for (const text of ["FP8 vLLM", "vLLM 0.9", "lm-eval 0.4", "GPU", "8x H100", "Config note", "Attempts", "Result note", "Scaffold", "Public agent", "Provider model documentation", "Setup variant"]) {
       expect(within(panel).getByText(text)).toBeInTheDocument();
     }

@@ -219,12 +219,6 @@ export function groupByReleaseYear(models: ModelRecord[]): Array<{year: string; 
     .map(([year, yearModels]) => ({year, models: yearModels}));
 }
 
-/** "all" stays "all"; a year no longer present (or none chosen) falls back to the newest one. */
-export function pickReleaseYear(selected: string, years: string[]): string {
-  if (selected === "all") return "all";
-  return years.includes(selected) ? selected : years[0];
-}
-
 export function benchmarksWithResults(
   benchmarks: BenchmarkDefinition[],
   pairs: Array<{modelId: string; benchmarkId: string}>,

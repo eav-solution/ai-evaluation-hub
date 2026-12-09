@@ -15,7 +15,6 @@ import {
   isArchived,
   isReviewNeeded,
   barPercent,
-  pickReleaseYear,
   rankRows,
   releaseYear,
   sortByReleaseDateDesc,
@@ -42,7 +41,8 @@ export function ModelBenchmarkCatalog(): ReactNode {
   const [error, setError] = useState("");
   const [view, setView] = useState<BenchmarkView>("text_code");
   const [filters, setFilters] = useState<ModelFilters>(initialFilters);
-  const [olderSelection, setOlderSelection] = useState("none");
+  // "current" = current models only, "all" = current + older, a year = older models released that year only.
+  const [modelSet, setModelSet] = useState("current");
   const [infoBenchmark, setInfoBenchmark] = useState<BenchmarkDefinition | null>(null);
   const [detailSelection, setDetailSelection] = useState<DetailSelection | null>(null);
   const mountedRef = useRef(true);
@@ -78,17 +78,16 @@ export function ModelBenchmarkCatalog(): ReactNode {
   }, [loadCatalog]);
 
   const models = useMemo(() => {
-    if (!catalog) return {current: [], older: [], olderGroups: [], resolvedOlder: "none", included: []};
+    if (!catalog) return {current: [], older: [], olderGroups: [], shownCurrent: [], included: []};
 
     const filtered = filterModels(catalog.models, filters);
     const current = filtered.filter((model) => !isArchived(model));
     const older = sortByReleaseDateDesc(filtered.filter(isArchived));
     const olderGroups = groupByReleaseYear(older);
-    const years = olderGroups.map((group) => group.year);
-    const resolvedOlder = olderSelection === "none" || years.length === 0 ? "none" : pickReleaseYear(olderSelection, years);
-    const shownOlder = resolvedOlder === "none" ? [] : resolvedOlder === "all" ? older : older.filter((model) => releaseYear(model) === resolvedOlder);
-    return {current, older, olderGroups, resolvedOlder, included: [...current, ...shownOlder]};
-  }, [catalog, filters, olderSelection]);
+    const shownCurrent = modelSet === "current" || modelSet === "all" ? current : [];
+    const shownOlder = modelSet === "current" ? [] : modelSet === "all" ? older : older.filter((model) => releaseYear(model) === modelSet);
+    return {current, older, olderGroups, shownCurrent, included: [...shownCurrent, ...shownOlder]};
+  }, [catalog, filters, modelSet]);
 
   if (loading) return <p className="notice">Loading model benchmarks…</p>;
 
@@ -106,7 +105,7 @@ export function ModelBenchmarkCatalog(): ReactNode {
   const providerById = new Map(catalog.providers.map((provider) => [provider.id, provider]));
   const providerOf = (model: ModelRecord) =>
     providerById.get(model.provider_id) ?? {id: model.provider_id, display_name: model.provider_id, website: ""};
-  const providerOnlyOlder = olderSelection === "none"
+  const providerOnlyOlder = modelSet === "current"
     && filters.providerId !== "all"
     && catalog.models.some((model) => model.provider_id === filters.providerId)
     && catalog.models.filter((model) => model.provider_id === filters.providerId).every(isArchived);
@@ -158,7 +157,15 @@ export function ModelBenchmarkCatalog(): ReactNode {
             };
           });
         return {benchmark, rows};
-      });
+      })
+      // A card with nothing to rank is noise once a filter or a year narrows the list.
+      .filter((entry) => entry.rows.length > 0);
+  }
+
+  const entries = leaderboardEntries();
+  const yearOptions = models.olderGroups.map((group) => ({year: group.year, count: group.models.length}));
+  if (modelSet !== "current" && modelSet !== "all" && !yearOptions.some((option) => option.year === modelSet)) {
+    yearOptions.push({year: modelSet, count: 0});
   }
 
   return (
@@ -176,7 +183,34 @@ export function ModelBenchmarkCatalog(): ReactNode {
             </button>
           ))}
         </div>
+        <div className="model-benchmark-catalog-meta">
+          <span>Catalog version: {catalog.catalog_version}</span>
+          <span>Last verified: {catalog.last_verified_at}</span>
+          {isReviewNeeded(catalog.last_verified_at) && <span className="benchmark-review-needed">Review needed</span>}
+        </div>
         <div className="model-benchmark-filters">
+          <label>
+            Models
+            <select value={modelSet} onChange={(event) => setModelSet(event.target.value)}>
+              <option value="current">Current ({models.current.length})</option>
+              <option value="all">Current + older ({models.current.length + models.older.length})</option>
+              <optgroup label="Older, by release year">
+                {yearOptions.map((option) => (
+                  <option key={option.year} value={option.year}>{option.year} ({option.count})</option>
+                ))}
+              </optgroup>
+            </select>
+          </label>
+          <label>
+            Tier
+            <select
+              value={filters.tier}
+              onChange={(event) => setFilters((current) => ({...current, tier: event.target.value as ModelTier | "all"}))}
+            >
+              <option value="all">All tiers</option>
+              {(Object.keys(TIERS) as ModelTier[]).map((tier) => <option key={tier} value={tier}>{TIERS[tier].name}</option>)}
+            </select>
+          </label>
           <label>
             Provider
             <select
@@ -196,62 +230,29 @@ export function ModelBenchmarkCatalog(): ReactNode {
             />
           </label>
         </div>
-        <div className="model-benchmark-control-group" role="group" aria-label="Tier">
-          <span aria-hidden="true">Tier</span>
-          {(["all", ...Object.keys(TIERS)] as Array<ModelTier | "all">).map((tier) => (
-            <button
-              key={tier}
-              type="button"
-              aria-pressed={filters.tier === tier}
-              onClick={() => setFilters((current) => ({...current, tier}))}
-            >
-              {tier === "all" ? "All" : TIERS[tier].name}
-            </button>
-          ))}
-        </div>
-        <div className="model-benchmark-control-group" role="group" aria-label="Older models">
-          <span aria-hidden="true">Older models</span>
-          {[
-            {id: "none", label: "None"},
-            {id: "all", label: `All (${models.older.length})`},
-            ...models.olderGroups.map((group) => ({id: group.year, label: `${group.year} (${group.models.length})`})),
-          ].map((option) => (
-            <button
-              key={option.id}
-              type="button"
-              aria-pressed={models.resolvedOlder === option.id}
-              onClick={() => setOlderSelection(option.id)}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-        <div className="model-benchmark-catalog-meta">
-          <span>Catalog version: {catalog.catalog_version}</span>
-          <span>Last verified: {catalog.last_verified_at}</span>
-          {isReviewNeeded(catalog.last_verified_at) && <span className="benchmark-review-needed">Review needed</span>}
-        </div>
       </div>
 
       {providerOnlyOlder && (
         <p className="model-benchmark-older-hint">
           This provider has only older models.
-          <button type="button" onClick={() => setOlderSelection("all")}>Show older models</button>
+          <button type="button" onClick={() => setModelSet("all")}>Show older models</button>
         </p>
       )}
       {models.included.length === 0 ? (
         providerOnlyOlder ? null : <p className="model-benchmark-tier-empty" role="status">No models match these filters</p>
       ) : view === "specs" ? (
         <ModelSpecsTable
-          current={[...models.current].sort((left, right) => left.display_name.localeCompare(right.display_name))}
+          current={[...models.shownCurrent].sort((left, right) => left.display_name.localeCompare(right.display_name))}
           older={groupByReleaseYear(models.included.filter(isArchived))}
           providers={catalog.providers}
           onSelectModel={setDetailSelection}
         />
+      ) : entries.length === 0 ? (
+        <p className="model-benchmark-tier-empty" role="status">No scores match these filters</p>
       ) : (
         <BenchmarkLeaderboard
-          key={view + JSON.stringify(filters) + models.resolvedOlder}
-          entries={leaderboardEntries()}
+          key={view + JSON.stringify(filters) + modelSet}
+          entries={entries}
           onOpenInfo={setInfoBenchmark}
         />
       )}

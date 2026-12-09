@@ -5,7 +5,7 @@ import type {ReactNode} from "react";
 
 import {BenchmarkLeaderboard, type LeaderboardEntry} from "@/components/BenchmarkLeaderboard";
 import {BenchmarkInfoModal} from "@/components/BenchmarkInfoModal";
-import {DetailList, DetailSection, useDetailsFocus} from "@/components/ModelBenchmarkDetails";
+import {DetailList, DetailSection, DetailsDialog, useDetailsFocus} from "@/components/ModelBenchmarkDetails";
 import {api} from "@/lib/api";
 import {
   barPercent,
@@ -193,7 +193,7 @@ function PrivateDetails({selection, onClose}: {selection: Selection | null; onCl
   if (!selection) return null;
   const {configuration, model, benchmark, result, publicScore} = selection;
   return (
-    <aside className="model-benchmark-details" aria-labelledby="private-details-title" tabIndex={-1}>
+    <DetailsDialog labelledBy="private-details-title" onClose={closeDetails}>
       <header className="model-benchmark-details-header">
         <h2 id="private-details-title" ref={headingRef} tabIndex={-1}>Benchmark details</h2>
         <button type="button" className="benchmark-details-close" onClick={closeDetails} aria-label="Close benchmark details">Close</button>
@@ -232,7 +232,7 @@ function PrivateDetails({selection, onClose}: {selection: Selection | null; onCl
           </DetailSection>
         )}
       </div>
-    </aside>
+    </DetailsDialog>
   );
 }
 
