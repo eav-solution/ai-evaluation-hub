@@ -295,3 +295,73 @@ function parseUtcCalendarDate(value: string): number | null {
   }
   return timestamp;
 }
+
+export const CATEGORY_ORDER: BenchmarkCategory[] = [
+  "coding",
+  "reasoning",
+  "mathematics",
+  "general_knowledge",
+  "instruction_following",
+  "long_context",
+  "multimodal_understanding",
+];
+
+const CATEGORY_LABELS: Record<BenchmarkCategory, string> = {
+  coding: "Coding",
+  reasoning: "Reasoning",
+  mathematics: "Mathematics",
+  general_knowledge: "General knowledge",
+  instruction_following: "Instruction following",
+  long_context: "Long context",
+  multimodal_understanding: "Multimodal understanding",
+};
+
+export function categoryLabel(category: BenchmarkCategory): string {
+  return CATEGORY_LABELS[category];
+}
+
+export function groupBenchmarksByCategory<T extends {benchmark: BenchmarkDefinition}>(
+  items: T[],
+): Array<{category: BenchmarkCategory; label: string; items: T[]}> {
+  return CATEGORY_ORDER.map((category) => ({
+    category,
+    label: categoryLabel(category),
+    items: items.filter((item) => item.benchmark.category === category),
+  })).filter((group) => group.items.length > 0);
+}
+
+export function rankRows<T>(
+  items: T[],
+  value: (item: T) => number,
+  label: (item: T) => string,
+  direction: ScoreDirection,
+): Array<{item: T; rank: number}> {
+  const sign = direction === "higher_is_better" ? -1 : 1;
+  const sorted = [...items].sort(
+    (a, b) => sign * (value(a) - value(b)) || label(a).localeCompare(label(b)),
+  );
+  return sorted.map((item) => {
+    const firstTied = sorted.findIndex((other) => value(other) === value(item));
+    return {item, rank: firstTied + 1};
+  });
+}
+
+export function barPercent(
+  value: number,
+  benchmark: Pick<BenchmarkDefinition, "minimum" | "maximum" | "direction">,
+): number {
+  const span = benchmark.maximum - benchmark.minimum;
+  if (span <= 0) return 100;
+  const fraction = Math.min(1, Math.max(0, (value - benchmark.minimum) / span));
+  return (benchmark.direction === "higher_is_better" ? fraction : 1 - fraction) * 100;
+}
+
+export function directionLabel(direction: ScoreDirection): "higher is better" | "lower is better" {
+  return direction === "higher_is_better" ? "higher is better" : "lower is better";
+}
+
+export const TIERS: Record<ModelTier, {letter: string; name: string}> = {
+  frontier: {letter: "F", name: "Frontier"},
+  mid_range: {letter: "M", name: "Mid-range"},
+  lite: {letter: "L", name: "Lite"},
+};

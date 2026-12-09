@@ -8,6 +8,11 @@ import {
   formatContextWindow,
   formatTokenPrice,
   benchmarksWithResults,
+  barPercent,
+  categoryLabel,
+  directionLabel,
+  groupBenchmarksByCategory,
+  rankRows,
   isArchived,
   isReviewNeeded,
   publicScoreFor,
@@ -124,5 +129,43 @@ describe("model benchmark utilities", () => {
     expect(pickReleaseYear("2019", ["2025", "2023"])).toBe("2025");
     expect(pickReleaseYear("", ["2025", "2023"])).toBe("2025");
     expect(pickReleaseYear("all", ["2025", "2023"])).toBe("all");
+  });
+});
+
+describe("leaderboard helpers", () => {
+  const rows = [{n: "b", v: 70}, {n: "a", v: 70}, {n: "c", v: 90}, {n: "d", v: 50}];
+  const rank = (direction: "higher_is_better" | "lower_is_better") =>
+    rankRows(rows, (x) => x.v, (x) => x.n, direction);
+
+  it("ranks best first with competition ranks and label tie-break", () => {
+    expect(rank("higher_is_better").map((r) => r.item.n)).toEqual(["c", "a", "b", "d"]);
+    expect(rank("higher_is_better").map((r) => r.rank)).toEqual([1, 2, 2, 4]);
+    expect(rank("lower_is_better").map((r) => r.item.n)).toEqual(["d", "a", "b", "c"]);
+    expect(rank("lower_is_better").map((r) => r.rank)).toEqual([1, 2, 2, 4]);
+  });
+
+  it("computes clamped, direction-aware bar percent", () => {
+    const hi = {minimum: 0, maximum: 100, direction: "higher_is_better" as const};
+    expect(barPercent(50, {minimum: 0, maximum: 200, direction: "higher_is_better"})).toBe(25);
+    expect(barPercent(50, {minimum: 0, maximum: 200, direction: "lower_is_better"})).toBe(75);
+    expect(barPercent(250, hi)).toBe(100);
+    expect(barPercent(-5, hi)).toBe(0);
+    expect(barPercent(3, {minimum: 3, maximum: 3, direction: "higher_is_better"})).toBe(100);
+  });
+
+  it("groups benchmarks by category in fixed order", () => {
+    const item = (category: "reasoning" | "coding" | "mathematics", id: string) =>
+      ({id, benchmark: {category}}) as never;
+    const groups = groupBenchmarksByCategory([
+      item("reasoning", "r1"), item("coding", "c1"), item("reasoning", "r2"), item("mathematics", "m1"),
+    ]);
+    expect(groups.map((g) => g.category)).toEqual(["coding", "reasoning", "mathematics"]);
+    expect(groups.map((g) => g.label)).toEqual(["Coding", "Reasoning", "Mathematics"]);
+    expect(groups[1].items.map((i: {id: string}) => i.id)).toEqual(["r1", "r2"]);
+  });
+
+  it("labels categories and directions", () => {
+    expect(categoryLabel("general_knowledge")).toBe("General knowledge");
+    expect(directionLabel("lower_is_better")).toBe("lower is better");
   });
 });
