@@ -8,6 +8,8 @@ import {
   formatTokenPrice,
   benchmarksWithResults,
   barPercent,
+  blendedPrice,
+  paretoFrontier,
   categoryLabel,
   directionLabel,
   groupBenchmarksByCategory,
@@ -121,6 +123,33 @@ describe("model benchmark utilities", () => {
       ["2025", ["b"]],
       ["2023", ["a", "c"]],
     ]);
+  });
+});
+
+describe("price and Pareto helpers", () => {
+  it("blends the base band 3 input : 1 output, and has no price when one side is unreported", () => {
+    const [priced, unpriced] = catalog.models;
+    const band = {...priced.pricing.bands[0], input: {...reportedPrice, usd_per_million: 2}, output: {...reportedPrice, usd_per_million: 10}};
+
+    expect(blendedPrice({...priced, pricing: {...priced.pricing, bands: [band]}})).toBe(4);
+    expect(blendedPrice({...priced, pricing: {...priced.pricing, bands: [{...band, is_base: false}]}})).toBeNull();
+    expect(blendedPrice({...priced, pricing: {...priced.pricing, bands: [{...band, output: notReportedPrice}]}})).toBeNull();
+    expect(blendedPrice(unpriced)).toBeNull();
+  });
+
+  it("keeps only points that no other point beats on both price and score", () => {
+    const points = [
+      {key: "cheap", price: 1, value: 50},
+      {key: "dominated", price: 2, value: 40},
+      {key: "mid", price: 3, value: 70},
+      {key: "twin", price: 3, value: 70},
+      {key: "same-score-dearer", price: 4, value: 70},
+      {key: "top", price: 9, value: 90},
+    ];
+
+    expect([...paretoFrontier(points, "higher_is_better")].sort()).toEqual(["cheap", "mid", "top", "twin"]);
+    expect([...paretoFrontier(points, "lower_is_better")].sort()).toEqual(["cheap", "dominated"]);
+    expect(paretoFrontier([], "higher_is_better").size).toBe(0);
   });
 });
 

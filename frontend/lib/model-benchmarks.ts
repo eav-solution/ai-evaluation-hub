@@ -359,3 +359,34 @@ export const TIERS: Record<ModelTier, {letter: string; name: string}> = {
   mid_range: {letter: "M", name: "Mid-range"},
   lite: {letter: "L", name: "Lite"},
 };
+
+/**
+ * One comparable price per model: the base band blended 3 input : 1 output, in USD per 1M tokens.
+ * Null when either side is not a reported USD price.
+ */
+export function blendedPrice(model: ModelRecord): number | null {
+  const band = model.pricing.bands.find((candidate) => candidate.is_base);
+  const input = band?.input.usd_per_million ?? null;
+  const output = band?.output.usd_per_million ?? null;
+  return input === null || output === null ? null : (3 * input + output) / 4;
+}
+
+/** Keys of the points no other point beats on both price (lower) and value (per direction). */
+export function paretoFrontier(
+  points: Array<{key: string; price: number; value: number}>,
+  direction: ScoreDirection,
+): Set<string> {
+  const better = (a: number, b: number) => (direction === "higher_is_better" ? a > b : a < b);
+  const sorted = [...points].sort((a, b) => a.price - b.price || (better(a.value, b.value) ? -1 : 1));
+  const frontier = new Set<string>();
+  let best: {price: number; value: number} | null = null;
+  for (const point of sorted) {
+    // An exact tie on both axes is not beaten by its twin, so both stay on the frontier.
+    const tied = best !== null && point.price === best.price && point.value === best.value;
+    if (best === null || tied || better(point.value, best.value)) {
+      frontier.add(point.key);
+      best = point;
+    }
+  }
+  return frontier;
+}

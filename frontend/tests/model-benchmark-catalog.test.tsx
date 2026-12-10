@@ -211,6 +211,20 @@ describe("Leaderboard views", () => {
     expect(screen.getByRole("button", {name: "Chart MMLU-Pro"})).toHaveFocus();
   });
 
+  it("offers a Price vs score view that names the Pareto frontier and leaves out unpriced models", async () => {
+    const user = await renderCatalog();
+
+    await user.click(screen.getByRole("button", {name: "Chart MMLU-Pro"}));
+    const chart = screen.getByRole("dialog", {name: "MMLU-Pro"});
+    expect(within(chart).getByRole("button", {name: "Ranking"})).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(within(chart).getByRole("button", {name: "Price vs score"}));
+
+    // Only GPT Test Frontier has a reported price among the three scored models.
+    expect(within(chart).getByText(/GPT Test Frontier\. No other listed model/)).toBeInTheDocument();
+    expect(within(chart).getByText(/2 without a reported price left out/)).toBeInTheDocument();
+  });
+
   it("ranks the lowest value first on a lower-is-better benchmark", async () => {
     await renderCatalog({
       ...catalog,

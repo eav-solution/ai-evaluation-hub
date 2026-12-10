@@ -3,7 +3,7 @@
 import {useEffect, useId, useRef, useState} from "react";
 import type {ReactNode} from "react";
 
-import {Bar, BarChart, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis} from "recharts";
+import {Bar, BarChart, CartesianGrid, LabelList, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis} from "recharts";
 
 import {BenchmarkInfoButton} from "@/components/BenchmarkInfoModal";
 import {DetailsDialog} from "@/components/ModelBenchmarkDetails";
@@ -11,6 +11,7 @@ import {
   directionLabel,
   groupBenchmarksByCategory,
   isArchived,
+  paretoFrontier,
   TIERS,
   type BenchmarkDefinition,
   type ModelTier,
@@ -21,6 +22,8 @@ export type LeaderboardRow = {
   rank: number;
   /** Plain-text name, used as the axis label in the chart popup. */
   name: string;
+  /** Comparable price in USD per 1M tokens; rows without one are left out of the price view. */
+  price?: number | null;
   label: ReactNode;
   badges?: ReactNode;
   value: number;
@@ -45,10 +48,81 @@ export function TierBadge({tier}: {tier: ModelTier}): ReactNode {
   );
 }
 
-/** Popup bar chart of every row of one benchmark, in ranked order. */
+/** Price against score: the frontier is every model that no other model beats on both. */
+function ParetoChart({entry}: {entry: LeaderboardEntry}): ReactNode {
+  const {benchmark, rows} = entry;
+  const points = rows.flatMap((row) => (row.price ? [{key: row.key, name: row.name, price: row.price, value: row.value}] : []));
+  const onFrontier = paretoFrontier(points, benchmark.direction);
+  const frontier = points.filter((point) => onFrontier.has(point.key)).sort((a, b) => a.price - b.price);
+  const rest = points.filter((point) => !onFrontier.has(point.key));
+  const unpriced = rows.length - points.length;
+  // Log axis: pad the range a little and tick at 1-2-5 steps, which recharts does not pick on its own.
+  const prices = points.map((point) => point.price);
+  const domain = [Math.min(...prices) / 1.4, Math.max(...prices) * 1.4];
+  const ticks = [-3, -2, -1, 0, 1, 2, 3]
+    .flatMap((power) => [1, 2, 5].map((step) => Number((step * 10 ** power).toPrecision(1))))
+    .filter((tick) => tick >= domain[0] && tick <= domain[1]);
+
+  if (points.length === 0) return <p className="leaderboard-empty">No listed model has a reported price.</p>;
+  return (
+    <>
+      <div className="leaderboard-chart" style={{height: 380}}>
+        <ResponsiveContainer width="100%" height="100%">
+          <ScatterChart margin={{top: 16, right: 110, bottom: 28, left: 0}}>
+            <CartesianGrid stroke="#eef0f6" />
+            <XAxis
+              type="number"
+              dataKey="price"
+              scale="log"
+              domain={domain}
+              ticks={ticks}
+              tick={{fontSize: 11}}
+              tickFormatter={(price: number) => `$${price}`}
+              label={{value: "Blended price, USD per 1M tokens (log scale)", position: "insideBottom", offset: -16, fontSize: 11}}
+            />
+            <YAxis
+              type="number"
+              dataKey="value"
+              domain={["auto", "auto"]}
+              reversed={benchmark.direction === "lower_is_better"}
+              tick={{fontSize: 11}}
+              width={48}
+            />
+            <Tooltip
+              cursor={{strokeDasharray: "3 3"}}
+              content={({payload}) => {
+                const point = payload?.[0]?.payload as (typeof points)[number] | undefined;
+                return point ? (
+                  <div className="leaderboard-chart-tooltip">
+                    <strong>{point.name}</strong>
+                    <span>{point.value} {benchmark.unit}</span>
+                    <span>${point.price.toFixed(2)} per 1M tokens</span>
+                  </div>
+                ) : null;
+              }}
+            />
+            <Scatter data={rest} fill="#b9bdd2" isAnimationActive={false} />
+            <Scatter data={frontier} fill="var(--primary)" line={{stroke: "var(--primary)", strokeWidth: 2}} isAnimationActive={false}>
+              <LabelList dataKey="name" position="right" fontSize={11} />
+            </Scatter>
+          </ScatterChart>
+        </ResponsiveContainer>
+      </div>
+      <p className="leaderboard-chart-caption">
+        <strong>Pareto frontier:</strong> {frontier.map((point) => point.name).join(", ")}. No other listed model is both cheaper
+        and better. Price is the base rate blended 3 input : 1 output.
+        {unpriced > 0 && ` ${unpriced} without a reported price left out.`}
+      </p>
+    </>
+  );
+}
+
+/** Popup chart of one benchmark: every row as ranked bars, or price against score. */
 function LeaderboardChart({entry, onClose}: {entry: LeaderboardEntry; onClose: () => void}): ReactNode {
   const {benchmark, rows} = entry;
   const id = useId();
+  const [mode, setMode] = useState<"ranking" | "price">("ranking");
+  const hasPrices = rows.some((row) => row.price);
   return (
     <DetailsDialog labelledBy={`${id}-chart-title`} onClose={onClose}>
       <header className="model-benchmark-details-header">
@@ -58,18 +132,26 @@ function LeaderboardChart({entry, onClose}: {entry: LeaderboardEntry; onClose: (
         </div>
         <button type="button" className="benchmark-details-close" onClick={onClose} aria-label="Close chart">Close</button>
       </header>
-      <div className="leaderboard-chart" style={{height: rows.length * 30 + 40}}>
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={rows} layout="vertical" margin={{top: 0, right: 48, bottom: 0, left: 0}}>
-            <XAxis type="number" tick={{fontSize: 11}} />
-            <YAxis type="category" dataKey="name" width={190} interval={0} tick={{fontSize: 12}} />
-            <Tooltip cursor={{fill: "#f3f4fb"}} formatter={(value) => [`${value} ${benchmark.unit}`, benchmark.display_name]} />
-            <Bar dataKey="value" fill="var(--primary)" radius={[0, 4, 4, 0]} isAnimationActive={false}>
-              <LabelList dataKey="value" position="right" fontSize={11} />
-            </Bar>
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
+      {hasPrices && (
+        <div className="model-benchmark-view-tabs" role="group" aria-label="Chart type">
+          <button type="button" aria-pressed={mode === "ranking"} onClick={() => setMode("ranking")}>Ranking</button>
+          <button type="button" aria-pressed={mode === "price"} onClick={() => setMode("price")}>Price vs score</button>
+        </div>
+      )}
+      {mode === "price" ? <ParetoChart entry={entry} /> : (
+        <div className="leaderboard-chart" style={{height: rows.length * 30 + 40}}>
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={rows} layout="vertical" margin={{top: 0, right: 48, bottom: 0, left: 0}}>
+              <XAxis type="number" tick={{fontSize: 11}} />
+              <YAxis type="category" dataKey="name" width={190} interval={0} tick={{fontSize: 12}} />
+              <Tooltip cursor={{fill: "#f3f4fb"}} formatter={(value) => [`${value} ${benchmark.unit}`, benchmark.display_name]} />
+              <Bar dataKey="value" fill="var(--primary)" radius={[0, 4, 4, 0]} isAnimationActive={false}>
+                <LabelList dataKey="value" position="right" fontSize={11} />
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      )}
     </DetailsDialog>
   );
 }

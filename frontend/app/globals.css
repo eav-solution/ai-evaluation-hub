@@ -442,6 +442,7 @@ button.metric-info-close { position: absolute; top: 15px; right: 16px; width: 30
 .leaderboard-card-actions { display: flex; flex-shrink: 0; align-items: flex-start; }
 .leaderboard-chart-trigger { display: inline-grid; place-items: center; }
 .leaderboard-chart { min-width: 0; }
+.leaderboard-chart-tooltip { display: grid; gap: 2px; border: 1px solid var(--line-strong); border-radius: 8px; background: #fff; font-size: 12px; padding: 7px 9px; }
 .leaderboard-chart-caption { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
 .leaderboard-empty { margin: 0; color: var(--muted); font-size: 12px; }
 .leaderboard-rows { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }

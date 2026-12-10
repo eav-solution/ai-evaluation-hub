@@ -15,6 +15,7 @@ import {
   isArchived,
   isReviewNeeded,
   barPercent,
+  blendedPrice,
   rankRows,
   releaseYear,
   sortByReleaseDateDesc,
@@ -133,6 +134,7 @@ export function ModelBenchmarkCatalog(): ReactNode {
               key: model.id,
               rank,
               name: model.display_name,
+              price: blendedPrice(model),
               label: (
                 <button
                   type="button"
