@@ -22,6 +22,10 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set("Content-Type", "application/json");
   }
   const response = await fetch(path, {...init, headers});
+  if (response.status === 401 && !path.startsWith("/api/auth/") && typeof window !== "undefined") {
+    // Signed out or expired session: go to sign-in instead of showing the raw error.
+    window.location.assign("/login");
+  }
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
     throw new Error(payload?.detail ?? `Request failed (${response.status})`);

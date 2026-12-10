@@ -74,12 +74,20 @@ export function SettingsPanel({workspaceId}: {workspaceId: string}) {
 
   async function addMember(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    await api(`/api/workspaces/${workspaceId}/members`, {
-      method: "POST",
-      body: JSON.stringify({email: form.get("email"), role: form.get("role")}),
-    });
-    event.currentTarget.reset();
+    // currentTarget is cleared once the handler awaits, so keep the form.
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    setError("");
+    try {
+      await api(`/api/workspaces/${workspaceId}/members`, {
+        method: "POST",
+        body: JSON.stringify({email: form.get("email"), role: form.get("role")}),
+      });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not add member");
+      return;
+    }
+    formElement.reset();
     refresh();
   }
 

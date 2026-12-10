@@ -275,7 +275,7 @@ def _trace_dict(sample: AgentTraceSample) -> dict[str, Any]:
     }
 
 
-def _deepeval_turns(sample: ConversationSample):
+def _deepeval_turns(sample: ConversationSample, with_tools: bool = False):
     from deepeval.test_case import Turn
 
     turns = [
@@ -283,8 +283,13 @@ def _deepeval_turns(sample: ConversationSample):
             role=turn.role,
             content=turn.content,
             retrieval_context=turn.retrieval_context,
-            tools_called=[_deepeval_tool_call(tool) for tool in turn.tools_called]
-            or None,
+            # Only Goal Accuracy reads per-turn tool calls, and DeepEval's verbose
+            # log cannot serialize them, so no other metric is handed any.
+            tools_called=(
+                [_deepeval_tool_call(tool) for tool in turn.tools_called] or None
+                if with_tools
+                else None
+            ),
         )
         for turn in sample.turns
         if turn.role in ("user", "assistant")
@@ -307,11 +312,11 @@ def _mcp_servers(sample: ConversationSample):
     ] or None
 
 
-def _conversational_test_case(sample: ConversationSample):
+def _conversational_test_case(sample: ConversationSample, with_tools: bool = False):
     from deepeval.test_case import ConversationalTestCase
 
     return ConversationalTestCase(
-        turns=_deepeval_turns(sample),
+        turns=_deepeval_turns(sample, with_tools),
         chatbot_role=sample.chatbot_role,
         context=sample.conversation_context or None,
         mcp_servers=_mcp_servers(sample),
@@ -463,7 +468,7 @@ def _test_case(row: EvaluationSample, name: str):
                     )
         if name in _MCP_SINGLE_TURN_METRICS:
             return _mcp_llm_test_case(row)
-        return _conversational_test_case(row)
+        return _conversational_test_case(row, with_tools=name == "goal_accuracy")
 
     if isinstance(row, AgentTraceSample):
         if name == "argument_correctness" and not row.tools_called:
