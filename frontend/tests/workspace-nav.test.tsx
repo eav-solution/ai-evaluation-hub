@@ -30,14 +30,14 @@ describe("WorkspaceNav", () => {
     expect(screen.getByRole("link", {name: "Runs"})).not.toHaveAttribute("aria-current");
   });
 
-  it("links to and marks Model Benchmarks as the active workspace destination", () => {
-    pathname = "/w/workspace-1/model-benchmarks";
+  it("links to Public and Private Benchmarks and marks only the open one as current", () => {
+    pathname = "/w/workspace-1/private-benchmarks";
     render(<WorkspaceNav workspaceId="workspace-1" />);
 
-    expect(screen.getByRole("link", {name: "Model Benchmarks"})).toHaveAttribute(
-      "href",
-      "/w/workspace-1/model-benchmarks",
-    );
-    expect(screen.getByRole("link", {name: "Model Benchmarks"})).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", {name: "Public Benchmarks"})).toHaveAttribute("href", "/w/workspace-1/model-benchmarks");
+    expect(screen.getByRole("link", {name: "Public Benchmarks"})).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("link", {name: "Private Benchmarks"})).toHaveAttribute("href", "/w/workspace-1/private-benchmarks");
+    expect(screen.getByRole("link", {name: "Private Benchmarks"})).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("link", {name: /Reasoning/})).not.toBeInTheDocument();
   });
 });

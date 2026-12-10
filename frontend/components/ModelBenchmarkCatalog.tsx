@@ -170,7 +170,7 @@ export function ModelBenchmarkCatalog(): ReactNode {
   }
 
   return (
-    <section className="model-benchmark-catalog" aria-label="Model benchmarks">
+    <section className="model-benchmark-catalog" aria-label="Public benchmarks">
       <div className="model-benchmark-controls">
         <div className="model-benchmark-view-tabs" role="group" aria-label="Benchmark view">
           {views.map((item) => (

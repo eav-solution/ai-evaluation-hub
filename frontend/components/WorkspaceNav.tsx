@@ -9,8 +9,8 @@ const groups = [
   {
     label: "Benchmarks",
     items: [
-      ["Model Benchmarks", "model-benchmarks"],
-      ["Reasoning Benchmark", "reasoning-benchmarks"],
+      ["Public Benchmarks", "model-benchmarks"],
+      ["Private Benchmarks", "private-benchmarks"],
     ],
   },
   {

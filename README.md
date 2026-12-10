@@ -16,8 +16,8 @@ The core loop: upload a dataset, map its columns, pick metrics, launch an evalua
 - **Datasets** from CSV, JSON, and JSONL, or generated from your own PDF, DOCX, TXT, Markdown, and HTML documents.
 - **Two answer sources**: answers already in the dataset, or a live endpoint the run calls per input.
 - **Reports** with per-metric summaries, score distributions, per-row evidence, and HTML, CSV, and JSON exports.
-- **Model Benchmarks**: a curated catalog of provider-published scores, every entry linked to its first-party source.
-- **Reasoning Benchmarks**: hand-scored comparisons of model reasoning across agent harnesses.
+- **Public Benchmarks**: a curated catalog of provider-published scores, every entry linked to its first-party source.
+- **Private Benchmarks**: your own runs of the same benchmarks, compared with the published scores.
 
 ## Run locally
 
