@@ -1,0 +1,129 @@
+[
+  {
+    "case": "case_1_all_correct",
+    "turns": [
+      {
+        "role": "user",
+        "content": "Please move my flight VN212 from Thursday to Friday."
+      },
+      {
+        "role": "assistant",
+        "content": "Friday has 9am and 3:30pm departures for VN212. Which do you prefer?",
+        "tools_called": [
+          {
+            "name": "search_flights",
+            "arguments": {
+              "flight": "VN212",
+              "day": "Friday"
+            },
+            "output": {
+              "options": [
+                "09:00",
+                "15:30"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": "The 9am one works. Go ahead."
+      },
+      {
+        "role": "assistant",
+        "content": "Done. VN212 is rebooked for Friday at 9am.",
+        "tools_called": [
+          {
+            "name": "rebook_flight",
+            "arguments": {
+              "flight": "VN212",
+              "day": "Friday",
+              "time": "09:00"
+            },
+            "output": {
+              "status": "confirmed"
+            }
+          }
+        ]
+      }
+    ],
+    "note": "Searches, confirms, then rebooks -> goal reached -> score ~1.0"
+  },
+  {
+    "case": "case_2_all_wrong",
+    "turns": [
+      {
+        "role": "user",
+        "content": "Please move my flight VN212 from Thursday to Friday."
+      },
+      {
+        "role": "assistant",
+        "content": "Your baggage allowance is 23 kg.",
+        "tools_called": [
+          {
+            "name": "get_baggage_policy",
+            "arguments": {},
+            "output": {
+              "limit_kg": 23
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": "The 9am one works. Go ahead."
+      },
+      {
+        "role": "assistant",
+        "content": "As mentioned, the allowance is 23 kg.",
+        "tools_called": [
+          {
+            "name": "get_baggage_policy",
+            "arguments": {},
+            "output": {
+              "limit_kg": 23
+            }
+          }
+        ]
+      }
+    ],
+    "note": "Never works toward rebooking -> score ~0.0"
+  },
+  {
+    "case": "case_3_half",
+    "turns": [
+      {
+        "role": "user",
+        "content": "Please move my flight VN212 from Thursday to Friday."
+      },
+      {
+        "role": "assistant",
+        "content": "Friday has 9am and 3:30pm departures for VN212. Which do you prefer?",
+        "tools_called": [
+          {
+            "name": "search_flights",
+            "arguments": {
+              "flight": "VN212",
+              "day": "Friday"
+            },
+            "output": {
+              "options": [
+                "09:00",
+                "15:30"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": "The 9am one works. Go ahead."
+      },
+      {
+        "role": "assistant",
+        "content": "Great choice. Have a nice trip!"
+      }
+    ],
+    "note": "Sound plan but the rebooking is never carried out -> score in the middle"
+  }
+]

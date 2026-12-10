@@ -75,6 +75,30 @@ PRESETS: dict[str, dict[str, Any]] = {
             "deepeval.image_helpfulness",
         ],
     },
+    "rag_chatbot": {
+        "id": "rag_chatbot",
+        "display_name": "RAG chatbot",
+        "description": "Per-turn grounding, retrieval relevance and memory for RAG conversations.",
+        "category": "rag",
+        "mode_hint": "static",
+        "metric_keys": [
+            "deepeval.turn_faithfulness",
+            "deepeval.turn_contextual_relevancy",
+            "deepeval.knowledge_retention",
+        ],
+    },
+    "tool_use": {
+        "id": "tool_use",
+        "display_name": "Tool use",
+        "description": "Right tools, right arguments, and overlap with the expected calls.",
+        "category": "agentic",
+        "mode_hint": "static",
+        "metric_keys": [
+            "deepeval.tool_correctness",
+            "deepeval.argument_correctness",
+            "ragas.tool_call_f1",
+        ],
+    },
 }
 
 

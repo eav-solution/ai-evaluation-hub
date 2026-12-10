@@ -1,0 +1,4 @@
+case,input,actual_output,expected_output,note
+case_1_all_correct,Where is the Eiffel Tower and when did it open?,The Eiffel Tower stands in Paris and it opened in 1889.,The Eiffel Tower is in Paris and opened in 1889.,Both claims agree with the reference -> score ~1.0
+case_2_all_wrong,Where is the Eiffel Tower and when did it open?,The Eiffel Tower is in Lyon and opened in 1950.,The Eiffel Tower is in Paris and opened in 1889.,Both claims contradict the reference -> score ~0.0
+case_3_half,Where is the Eiffel Tower and when did it open?,The Eiffel Tower is in Paris and opened in 1950.,The Eiffel Tower is in Paris and opened in 1889.,"One claim right, one wrong -> score ~0.5"

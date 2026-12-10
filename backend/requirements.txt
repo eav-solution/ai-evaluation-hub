@@ -15,6 +15,8 @@ python-multipart==0.0.32
 celery[redis]==5.6.3
 ragas==0.4.3
 deepeval==4.1.0
+sentry-sdk==2.65.0
+regex==2026.12.8
 openai==2.44.0
 anthropic==0.116.0
 langchain-community==0.4.1

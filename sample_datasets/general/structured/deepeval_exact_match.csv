@@ -1,0 +1,4 @@
+case,input,actual_output,expected_output,note
+case_1_all_correct,Classify this ticket with one label: 'I want my money back for order 20451.',refund_request,refund_request,Identical strings -> score 1
+case_2_all_wrong,Classify this ticket with one label: 'I want my money back for order 20451.',shipping_delay,refund_request,Different label -> score 0
+case_3_half,Classify this ticket with one label: 'I want my money back for order 20451.',The label is refund_request.,refund_request,Right label with extra words. Metric is binary -> still score 0

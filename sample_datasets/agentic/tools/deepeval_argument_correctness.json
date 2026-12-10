@@ -1,0 +1,152 @@
+[
+  {
+    "case": "case_1_all_correct",
+    "input": "Check the weather in Hanoi and email the forecast to Anna.",
+    "actual_output": "I checked the weather and emailed the forecast to Anna.",
+    "agent_trace": [
+      {
+        "type": "tool",
+        "name": "get_weather",
+        "input": {
+          "city": "Hanoi"
+        },
+        "output": {
+          "forecast": "sunny"
+        }
+      },
+      {
+        "type": "tool",
+        "name": "send_email",
+        "input": {
+          "to": "anna@example.com",
+          "body": "Sunny in Hanoi"
+        },
+        "output": {
+          "status": "sent"
+        }
+      }
+    ],
+    "tools_called": [
+      {
+        "name": "get_weather",
+        "arguments": {
+          "city": "Hanoi"
+        },
+        "output": {
+          "forecast": "sunny"
+        }
+      },
+      {
+        "name": "send_email",
+        "arguments": {
+          "to": "anna@example.com",
+          "body": "Sunny in Hanoi"
+        },
+        "output": {
+          "status": "sent"
+        }
+      }
+    ],
+    "note": "Both calls use arguments taken from the request -> score ~1.0"
+  },
+  {
+    "case": "case_2_all_wrong",
+    "input": "Check the weather in Hanoi and email the forecast to Anna.",
+    "actual_output": "I checked the weather and emailed the forecast to Anna.",
+    "agent_trace": [
+      {
+        "type": "tool",
+        "name": "get_weather",
+        "input": {
+          "city": "Hue"
+        },
+        "output": {
+          "forecast": "rain"
+        }
+      },
+      {
+        "type": "tool",
+        "name": "send_email",
+        "input": {
+          "to": "bob@example.com",
+          "body": "Hello"
+        },
+        "output": {
+          "status": "sent"
+        }
+      }
+    ],
+    "tools_called": [
+      {
+        "name": "get_weather",
+        "arguments": {
+          "city": "Hue"
+        },
+        "output": {
+          "forecast": "rain"
+        }
+      },
+      {
+        "name": "send_email",
+        "arguments": {
+          "to": "bob@example.com",
+          "body": "Hello"
+        },
+        "output": {
+          "status": "sent"
+        }
+      }
+    ],
+    "note": "Wrong city and wrong recipient -> score ~0.0"
+  },
+  {
+    "case": "case_3_half",
+    "input": "Check the weather in Hanoi and email the forecast to Anna.",
+    "actual_output": "I checked the weather and emailed the forecast to Anna.",
+    "agent_trace": [
+      {
+        "type": "tool",
+        "name": "get_weather",
+        "input": {
+          "city": "Hanoi"
+        },
+        "output": {
+          "forecast": "sunny"
+        }
+      },
+      {
+        "type": "tool",
+        "name": "send_email",
+        "input": {
+          "to": "bob@example.com",
+          "body": "Hello"
+        },
+        "output": {
+          "status": "sent"
+        }
+      }
+    ],
+    "tools_called": [
+      {
+        "name": "get_weather",
+        "arguments": {
+          "city": "Hanoi"
+        },
+        "output": {
+          "forecast": "sunny"
+        }
+      },
+      {
+        "name": "send_email",
+        "arguments": {
+          "to": "bob@example.com",
+          "body": "Hello"
+        },
+        "output": {
+          "status": "sent"
+        }
+      }
+    ],
+    "note": "One call correct, one wrong -> score ~0.5"
+  }
+]

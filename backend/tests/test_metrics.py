@@ -24,6 +24,16 @@ EXPECTED_DIRECTIONS = {
     "deepeval.mcp_use": "higher_is_better",
     "deepeval.image_coherence": "higher_is_better",
     "deepeval.image_helpfulness": "higher_is_better",
+    "ragas.factual_correctness": "higher_is_better",
+    "deepeval.exact_match": "higher_is_better",
+    "deepeval.pattern_match": "higher_is_better",
+    "deepeval.argument_correctness": "higher_is_better",
+    "ragas.tool_call_f1": "higher_is_better",
+    "deepeval.step_efficiency": "higher_is_better",
+    "deepeval.turn_faithfulness": "higher_is_better",
+    "deepeval.turn_contextual_relevancy": "higher_is_better",
+    "deepeval.knowledge_retention": "higher_is_better",
+    "deepeval.goal_accuracy": "higher_is_better",
 }
 
 
@@ -94,7 +104,27 @@ def test_phase_5_presets_cover_remaining_categories():
         "conversational",
         "mcp",
         "multimodal",
+        "rag_chatbot",
+        "tool_use",
     }
+    assert PRESETS["rag_chatbot"]["metric_keys"] == [
+        "deepeval.turn_faithfulness",
+        "deepeval.turn_contextual_relevancy",
+        "deepeval.knowledge_retention",
+    ]
+    assert (PRESETS["rag_chatbot"]["category"], PRESETS["rag_chatbot"]["mode_hint"]) == (
+        "rag",
+        "static",
+    )
+    assert PRESETS["tool_use"]["metric_keys"] == [
+        "deepeval.tool_correctness",
+        "deepeval.argument_correctness",
+        "ragas.tool_call_f1",
+    ]
+    assert (PRESETS["tool_use"]["category"], PRESETS["tool_use"]["mode_hint"]) == (
+        "agentic",
+        "static",
+    )
     assert PRESETS["multimodal"]["metric_keys"] == [
         "deepeval.image_coherence",
         "deepeval.image_helpfulness",

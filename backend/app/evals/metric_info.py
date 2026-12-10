@@ -1071,4 +1071,296 @@ METRIC_INFO: dict[str, MetricInfo] = {
         ),
         "required_data": ["input", "actual_output"],
     },
+    "ragas.factual_correctness": {
+        "meaning": "Measures how well the facts in the answer agree with the expected answer, claim by claim.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "Break the answer and the expected answer into individual claims.",
+            "Check which answer claims the expected answer supports, and which expected claims the answer covers.",
+            "Combine both as precision, recall, or F1 depending on the selected mode.",
+        ],
+        "formula": "F1 = 2 x precision x recall / (precision + recall), over supported claims",
+        "examples": [
+            _example(
+                "Same facts, different words",
+                [("Expected", "The Eiffel Tower is in Paris and opened in 1889."), ("Answer", "Opened in 1889, the Eiffel Tower stands in Paris.")],
+                [("pass", "Both claims are supported, and both expected claims are covered.")],
+                "All claims agree -> high score",
+            ),
+            _example(
+                "One fact wrong, one missing",
+                [("Expected", "The Eiffel Tower is in Paris and opened in 1889."), ("Answer", "The Eiffel Tower is in Lyon.")],
+                [("fail", "The location contradicts the expected answer."), ("fail", "The opening year is not covered.")],
+                "Unsupported and missing claims -> low score",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Generation", "Instruct the model to answer only from the supplied facts and to cover every part of the question."),
+            ("Dataset", "Keep expected answers complete but free of extra detail, so recall is not penalized unfairly."),
+        ),
+        "required_data": ["actual_output", "expected_output"],
+    },
+    "deepeval.exact_match": {
+        "meaning": "Checks whether the answer is exactly the expected answer (case-sensitive, ignoring surrounding whitespace). No judge model is used.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "Trim surrounding whitespace from the answer and the expected answer.",
+            "Compare the two strings exactly.",
+            "Score 1 when they are identical, otherwise 0.",
+        ],
+        "formula": "Exact match = 1 if answer == expected answer, else 0",
+        "examples": [
+            _example(
+                "Label matches",
+                [("Expected", "refund_request"), ("Answer", "refund_request")],
+                [("pass", "The strings are identical.")],
+                "Identical -> 1",
+            ),
+            _example(
+                "Extra words",
+                [("Expected", "refund_request"), ("Answer", "The label is refund_request.")],
+                [("fail", "The answer contains text beyond the expected value.")],
+                "Different -> 0",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Prompt", "Ask for the bare value only, with no explanation or punctuation."),
+            ("Fit", "Use this for labels, IDs and short answers; use Factual Correctness for free text."),
+        ),
+        "required_data": ["actual_output", "expected_output"],
+    },
+    "deepeval.pattern_match": {
+        "meaning": "Checks whether the whole answer matches a regular expression you configure. No judge model is used.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "Trim surrounding whitespace from the answer.",
+            "Test the whole answer against the configured regular expression.",
+            "Score 1 when it matches, otherwise 0.",
+        ],
+        "formula": "Pattern match = 1 if the full answer matches the pattern, else 0",
+        "examples": [
+            _example(
+                "Order ID format",
+                [("Pattern", "^ORD-[0-9]{6}$"), ("Answer", "ORD-204518")],
+                [("pass", "The answer has the required prefix and six digits.")],
+                "Matches -> 1",
+            ),
+            _example(
+                "Wrong shape",
+                [("Pattern", "^ORD-[0-9]{6}$"), ("Answer", "Order 204518")],
+                [("fail", "The prefix and separator do not match the pattern.")],
+                "No match -> 0",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Prompt", "Show the model one example of the required format."),
+            ("Pattern", "The pattern must cover the entire answer; add .* where surrounding text is allowed."),
+        ),
+        "required_data": ["actual_output"],
+    },
+    "deepeval.argument_correctness": {
+        "meaning": "Measures whether the arguments the agent passed to each tool are correct for what the user asked.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "Read the user request and every tool call with its arguments.",
+            "Use the evaluator model to judge whether each call's arguments fit the request.",
+            "Divide the number of correct calls by the total number of calls.",
+        ],
+        "formula": "Argument correctness = tool calls with correct arguments / total tool calls",
+        "examples": [
+            _example(
+                "Right city",
+                [("Request", "Weather in Hanoi tomorrow"), ("Tool call", "get_weather(city=Hanoi, day=tomorrow)")],
+                [("pass", "Both arguments follow from the request.")],
+                "Correct arguments -> high score",
+            ),
+            _example(
+                "Wrong city",
+                [("Request", "Weather in Hanoi tomorrow"), ("Tool call", "get_weather(city=Hue, day=today)")],
+                [("fail", "Neither argument matches what the user asked for.")],
+                "Incorrect arguments -> low score",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Tool schema", "Describe every parameter, its format and allowed values in the tool definition."),
+            ("Prompt", "Tell the agent to take argument values from the user request, not from assumptions."),
+        ),
+        "required_data": ["input", "tools_called"],
+    },
+    "ragas.tool_call_f1": {
+        "meaning": "Compares the tools the agent called with the expected tools and reports F1. A call counts only when its name and arguments match an expected call exactly. No judge model is used.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "Collect called tools and expected tools as name-plus-arguments pairs.",
+            "Count calls that appear in both sets, calls that were not expected, and expected calls that were missed.",
+            "Compute precision and recall from those counts and combine them as F1.",
+        ],
+        "formula": "F1 = 2 x precision x recall / (precision + recall), over exact name-and-argument matches",
+        "examples": [
+            _example(
+                "Expected call made",
+                [("Expected", "get_weather(city=Hanoi)"), ("Called", "get_weather(city=Hanoi)")],
+                [("pass", "Name and arguments match exactly.")],
+                "All calls match -> 1",
+            ),
+            _example(
+                "One extra, one wrong argument",
+                [("Expected", "get_weather(city=Hanoi)"), ("Called", "get_weather(city=Hue), search(q=weather)")],
+                [("fail", "The weather call has a different argument."), ("fail", "The search call was not expected.")],
+                "No exact match -> 0",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Dataset", "Give expected tools their full arguments to check them; an expected tool listed by name only matches any call of that name. Repeated calls to the same tool count once."),
+            ("Agent", "Remove redundant tool calls; unexpected calls lower precision."),
+        ),
+        "required_data": ["tools_called", "expected_tools"],
+    },
+    "deepeval.step_efficiency": {
+        "meaning": "Measures whether the agent reached its result without redundant or unnecessary steps in its trace.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "Extract the task from the request and read the recorded agent trace.",
+            "Use the evaluator model to identify steps that did not contribute to the task.",
+            "Score the trace from 0 to 1, lower when more steps were wasted.",
+        ],
+        "formula": "Step efficiency = judge-assessed efficiency of the trace from 0 to 1",
+        "examples": [
+            _example(
+                "Direct path",
+                [("Task", "Find the order status"), ("Trace", "lookup_order -> answer")],
+                [("pass", "Every step contributes to the answer.")],
+                "No wasted steps -> high score",
+            ),
+            _example(
+                "Detours",
+                [("Task", "Find the order status"), ("Trace", "search_web -> lookup_order -> lookup_order -> answer")],
+                [("fail", "The web search was unnecessary."), ("fail", "The order lookup was repeated.")],
+                "Wasted steps -> low score",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Planning", "Have the agent state the minimal set of steps before acting."),
+            ("Tools", "Cache tool results within a run so the agent does not repeat a call."),
+        ),
+        "required_data": ["input", "actual_output", "agent_trace"],
+    },
+    "deepeval.turn_faithfulness": {
+        "meaning": "Measures whether each assistant turn in a conversation is grounded in the context retrieved for that turn.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "For each assistant turn, extract its claims and the facts in that turn's retrieved context.",
+            "Use the evaluator model to check each claim against those facts.",
+            "Average the share of supported claims across the assistant turns.",
+        ],
+        "formula": "Turn faithfulness = average over assistant turns of supported claims / total claims",
+        "examples": [
+            _example(
+                "Grounded follow-up",
+                [("Retrieved", "Refunds are accepted within 30 days."), ("Assistant turn", "You can return it within 30 days.")],
+                [("pass", "The claim is supported by the retrieved context.")],
+                "Supported claims -> high score",
+            ),
+            _example(
+                "Invented detail",
+                [("Retrieved", "Refunds are accepted within 30 days."), ("Assistant turn", "Returns are free and take 90 days.")],
+                [("fail", "Neither the free return nor the 90 days appears in the context.")],
+                "Unsupported claims -> low score",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Generation", "Instruct the assistant to answer each turn only from that turn's retrieved passages."),
+            ("Logging", "Record retrieval_context on every assistant turn; a conversation with a turn that lacks it is reported as an error, not scored."),
+            ("Configuration", "Turns are judged in sliding windows: with the default window of 10, a turn is scored together with the messages and retrieved context of the turns before it. Set the window to 1 to judge each turn only against its own context."),
+        ),
+        "required_data": ["turns", "turns[].retrieval_context"],
+    },
+    "deepeval.turn_contextual_relevancy": {
+        "meaning": "Measures whether the context retrieved for each turn of a conversation is relevant to what the user asked in that turn.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "For each assistant turn, read the user message it answers and the context retrieved for it.",
+            "Use the evaluator model to judge each retrieved statement as relevant or not.",
+            "Average the share of relevant statements across the turns.",
+        ],
+        "formula": "Turn contextual relevancy = average over turns of relevant statements / total statements",
+        "examples": [
+            _example(
+                "On-topic retrieval",
+                [("User turn", "How long do refunds take?"), ("Retrieved", "Refunds are processed within 5 business days.")],
+                [("pass", "The passage answers the user's question.")],
+                "Relevant context -> high score",
+            ),
+            _example(
+                "Stale retrieval",
+                [("User turn", "How long do refunds take?"), ("Retrieved", "Our store opens at 9am.")],
+                [("fail", "The passage is unrelated to refunds.")],
+                "Irrelevant context -> low score",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Retrieval", "Rewrite follow-up questions into standalone queries before searching."),
+            ("Logging", "Record retrieval_context on every assistant turn; a conversation with a turn that lacks it is reported as an error, not scored."),
+            ("Configuration", "Turns are judged in sliding windows: with the default window of 10, a turn is scored together with the messages and retrieved context of the turns before it. Set the window to 1 to judge each turn only against its own context."),
+        ),
+        "required_data": ["turns", "turns[].retrieval_context"],
+    },
+    "deepeval.knowledge_retention": {
+        "meaning": "Measures whether the assistant keeps track of facts the user already gave, instead of forgetting them or asking again.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "Extract the facts the user states over the course of the conversation.",
+            "Use the evaluator model to check each assistant turn for forgetting or re-asking a known fact.",
+            "Divide the assistant turns without such a lapse by all assistant turns.",
+        ],
+        "formula": "Knowledge retention = assistant turns without knowledge loss / total assistant turns",
+        "examples": [
+            _example(
+                "Remembers the order",
+                [("User earlier", "My order number is 20451."), ("Assistant later", "I have refunded order 20451.")],
+                [("pass", "The assistant reuses the fact the user provided.")],
+                "No lapses -> high score",
+            ),
+            _example(
+                "Asks again",
+                [("User earlier", "My order number is 20451."), ("Assistant later", "Could you give me your order number?")],
+                [("fail", "The assistant asks for information it already has.")],
+                "Forgotten fact -> low score",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Memory", "Keep the full conversation, or a running summary of user facts, in the model context."),
+            ("Prompt", "Tell the assistant to check earlier turns before asking the user for information."),
+        ),
+        "required_data": ["turns"],
+    },
+    "deepeval.goal_accuracy": {
+        "meaning": "Measures whether the assistant planned and acted in a way that reaches the goal the user set in the conversation.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "Identify the user's goal and the steps the assistant took, including any tools called in each turn.",
+            "Use the evaluator model to score how well the plan fits the goal and how well it was carried out.",
+            "Average the plan and execution scores across the user's goals.",
+        ],
+        "formula": "Goal accuracy = average of plan quality and execution accuracy per goal",
+        "examples": [
+            _example(
+                "Goal reached",
+                [("Goal", "Rebook my flight to Friday"), ("Assistant", "Searched Friday flights, rebooked, confirmed the new time")],
+                [("pass", "The steps follow a sound plan and complete the goal.")],
+                "Sound plan, completed -> high score",
+            ),
+            _example(
+                "Goal missed",
+                [("Goal", "Rebook my flight to Friday"), ("Assistant", "Explained the baggage policy")],
+                [("fail", "The steps do not work toward rebooking.")],
+                "Off-goal steps -> low score",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Planning", "Have the assistant restate the goal and confirm it before acting."),
+            ("Logging", "Record tools_called on assistant turns so the judge can see what was actually done."),
+        ),
+        "required_data": ["turns"],
+    },
 }

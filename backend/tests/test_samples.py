@@ -252,3 +252,43 @@ def test_multimodal_previews_concatenate_text_blocks():
 
     assert multimodal_input_preview(sample) == "Describe the chart"
     assert multimodal_actual_preview(sample) == ("The chart shows rising revenue.")
+
+
+def test_conversation_turn_accepts_optional_context_and_tools():
+    from app.evals.samples import ConversationSample
+
+    sample = ConversationSample.model_validate({"turns": [
+        {"role": "user", "content": "Refund policy?"},
+        {
+            "role": "assistant",
+            "content": "30 days.",
+            "retrieval_context": ["Refunds within 30 days."],
+            "tools_called": [{"name": "search", "arguments": {"q": "refund"}}],
+        },
+    ]})
+
+    assert sample.turns[0].retrieval_context is None
+    assert sample.turns[0].tools_called == []
+    assert sample.turns[1].retrieval_context == ["Refunds within 30 days."]
+    assert sample.turns[1].tools_called[0].name == "search"
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [("retrieval_context", ["x"]), ("tools_called", [{"name": "search"}])],
+)
+def test_only_assistant_turns_may_carry_context_or_tools(field, value):
+    from app.evals.samples import ConversationSample
+
+    with pytest.raises(ValidationError, match="assistant"):
+        ConversationSample.model_validate({"turns": [
+            {"role": "user", "content": "hi", field: value},
+            {"role": "assistant", "content": "hello"},
+        ]})
+
+
+def test_non_assistant_turns_may_carry_empty_turn_data():
+    from app.evals.samples import ConversationTurn
+
+    turn = ConversationTurn(role="user", content="hi", retrieval_context=[], tools_called=[])
+    assert turn.retrieval_context == []
