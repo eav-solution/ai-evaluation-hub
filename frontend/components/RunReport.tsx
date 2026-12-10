@@ -426,7 +426,7 @@ export function RunReport({
                 formatter={comparisonTooltip}
                 labelFormatter={(key) => metricLabel(metricsByKey, String(key))}
               />
-              <Bar dataKey="comparison_score" fill="#635bff" radius={[0, 7, 7, 0]} />
+              <Bar dataKey="comparison_score" fill="var(--primary)" radius={[0, 7, 7, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </section>
@@ -438,7 +438,7 @@ export function RunReport({
               <XAxis dataKey="range" label={{value: "Score range", position: "insideBottom", offset: -4}} />
               <YAxis allowDecimals={false} label={{value: "Count", angle: -90, position: "insideLeft"}} />
               <Tooltip />
-              <Bar dataKey="count" fill="#1ca58b" radius={[7, 7, 0, 0]} />
+              <Bar dataKey="count" fill="var(--green)" radius={[7, 7, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </section>
@@ -457,7 +457,7 @@ export function RunReport({
                   formatter={comparisonTooltip}
                   labelFormatter={(key) => metricLabel(metricsByKey, String(key))}
                 />
-                <Radar dataKey="comparison_score" stroke="#635bff" fill="#635bff" fillOpacity={0.3} />
+                <Radar dataKey="comparison_score" stroke="var(--primary)" fill="var(--primary)" fillOpacity={0.3} />
               </RadarChart>
             </ResponsiveContainer>
           </section>

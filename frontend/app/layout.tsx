@@ -1,5 +1,8 @@
 import type {Metadata} from "next";
+import Script from "next/script";
 import type {ReactNode} from "react";
+
+import {APPEARANCE_SCRIPT} from "@/lib/appearance";
 
 import "./globals.css";
 
@@ -10,8 +13,9 @@ export const metadata: Metadata = {
 
 export default function RootLayout({children}: {children: ReactNode}) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
+        <Script id="appearance" strategy="beforeInteractive">{APPEARANCE_SCRIPT}</Script>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link

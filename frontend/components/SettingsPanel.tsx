@@ -2,6 +2,7 @@
 
 import {FormEvent, useEffect, useState} from "react";
 
+import {AppearancePanel} from "@/components/AppearancePanel";
 import {api} from "@/lib/api";
 import type {ConnectionType, ProviderConnection} from "@/lib/types";
 
@@ -198,6 +199,8 @@ export function SettingsPanel({workspaceId}: {workspaceId: string}) {
           <button className="primary">Add member</button>
         </form>
       </section>
+
+      <AppearancePanel />
     </div>
   );
 }

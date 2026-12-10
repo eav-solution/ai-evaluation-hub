@@ -69,7 +69,7 @@ function ParetoChart({entry}: {entry: LeaderboardEntry}): ReactNode {
       <div className="leaderboard-chart" style={{height: 380}}>
         <ResponsiveContainer width="100%" height="100%">
           <ScatterChart margin={{top: 16, right: 110, bottom: 28, left: 0}}>
-            <CartesianGrid stroke="#eef0f6" />
+            <CartesianGrid stroke="var(--line-soft)" />
             <XAxis
               type="number"
               dataKey="price"
@@ -101,7 +101,7 @@ function ParetoChart({entry}: {entry: LeaderboardEntry}): ReactNode {
                 ) : null;
               }}
             />
-            <Scatter data={rest} fill="#b9bdd2" isAnimationActive={false} />
+            <Scatter data={rest} fill="var(--subtle)" isAnimationActive={false} />
             <Scatter data={frontier} fill="var(--primary)" line={{stroke: "var(--primary)", strokeWidth: 2}} isAnimationActive={false}>
               <LabelList dataKey="name" position="right" fontSize={11} />
             </Scatter>
@@ -144,7 +144,7 @@ function LeaderboardChart({entry, onClose}: {entry: LeaderboardEntry; onClose: (
             <BarChart data={rows} layout="vertical" margin={{top: 0, right: 48, bottom: 0, left: 0}}>
               <XAxis type="number" tick={{fontSize: 11}} />
               <YAxis type="category" dataKey="name" width={190} interval={0} tick={{fontSize: 12}} />
-              <Tooltip cursor={{fill: "#f3f4fb"}} formatter={(value) => [`${value} ${benchmark.unit}`, benchmark.display_name]} />
+              <Tooltip cursor={{fill: "var(--surface-3)"}} formatter={(value) => [`${value} ${benchmark.unit}`, benchmark.display_name]} />
               <Bar dataKey="value" fill="var(--primary)" radius={[0, 4, 4, 0]} isAnimationActive={false}>
                 <LabelList dataKey="value" position="right" fontSize={11} />
               </Bar>
