@@ -676,6 +676,62 @@ def test_create_tool_correctness_run_without_judge(
     assert response.status_code == 201
 
 
+def test_create_run_with_only_new_judge_free_metrics(
+    client, auth_headers, db, monkeypatch
+):
+    workspace, dataset, _ = _ready_dataset(
+        db,
+        provider=None,
+        schema_map={
+            "input": "prompt",
+            "actual_output": "answer",
+            "expected_output": "reference",
+        },
+    )
+    monkeypatch.setattr("app.tasks.dispatch_outbox_event", lambda event_id: True)
+
+    response = client.post(
+        f"/api/workspaces/{workspace.id}/runs",
+        json={
+            "dataset_id": dataset.id,
+            "name": "Structured check",
+            "mode": "static",
+            "metrics": [
+                {"key": "deepeval.exact_match"},
+                {"key": "deepeval.pattern_match", "config": {"pattern": "^[a-z]+$"}},
+            ],
+            "judge": None,
+        },
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 201
+    assert response.json()["judge_config"] == {}
+
+
+def test_create_run_rejects_an_invalid_pattern(client, auth_headers, db, monkeypatch):
+    workspace, dataset, _ = _ready_dataset(
+        db,
+        provider=None,
+        schema_map={"input": "prompt", "actual_output": "answer"},
+    )
+    monkeypatch.setattr("app.tasks.dispatch_outbox_event", lambda event_id: True)
+
+    response = client.post(
+        f"/api/workspaces/{workspace.id}/runs",
+        json={
+            "dataset_id": dataset.id,
+            "name": "Bad pattern",
+            "mode": "static",
+            "metrics": [{"key": "deepeval.pattern_match", "config": {"pattern": "("}}],
+            "judge": None,
+        },
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 422
+
+
 def test_create_task_completion_run_requires_judge(
     client, auth_headers, db, monkeypatch
 ):

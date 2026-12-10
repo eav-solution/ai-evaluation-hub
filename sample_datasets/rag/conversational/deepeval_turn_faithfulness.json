@@ -1,0 +1,86 @@
+[
+  {
+    "case": "case_1_all_correct",
+    "turns": [
+      {
+        "role": "user",
+        "content": "What is your refund window?"
+      },
+      {
+        "role": "assistant",
+        "content": "You can request a refund within 30 days of purchase.",
+        "retrieval_context": [
+          "Refunds are accepted within 30 days of purchase."
+        ]
+      },
+      {
+        "role": "user",
+        "content": "And how long does a refund take to arrive?"
+      },
+      {
+        "role": "assistant",
+        "content": "It is processed within 5 business days.",
+        "retrieval_context": [
+          "Refunds are processed within 5 business days."
+        ]
+      }
+    ],
+    "note": "Both assistant turns are supported by their retrieved context -> score ~1.0"
+  },
+  {
+    "case": "case_2_all_wrong",
+    "turns": [
+      {
+        "role": "user",
+        "content": "What is your refund window?"
+      },
+      {
+        "role": "assistant",
+        "content": "Refunds are accepted for a full year.",
+        "retrieval_context": [
+          "Refunds are accepted within 30 days of purchase."
+        ]
+      },
+      {
+        "role": "user",
+        "content": "And how long does a refund take to arrive?"
+      },
+      {
+        "role": "assistant",
+        "content": "Refunds arrive instantly and include a bonus voucher.",
+        "retrieval_context": [
+          "Refunds are processed within 5 business days."
+        ]
+      }
+    ],
+    "note": "Both assistant turns contradict or invent beyond their context -> score ~0.0"
+  },
+  {
+    "case": "case_3_half",
+    "turns": [
+      {
+        "role": "user",
+        "content": "What is your refund window?"
+      },
+      {
+        "role": "assistant",
+        "content": "You can request a refund within 30 days of purchase.",
+        "retrieval_context": [
+          "Refunds are accepted within 30 days of purchase."
+        ]
+      },
+      {
+        "role": "user",
+        "content": "And how long does a refund take to arrive?"
+      },
+      {
+        "role": "assistant",
+        "content": "Refunds arrive instantly and include a bonus voucher.",
+        "retrieval_context": [
+          "Refunds are processed within 5 business days."
+        ]
+      }
+    ],
+    "note": "First turn grounded, second turn invented -> score in the middle (~0.5 to ~0.75)"
+  }
+]

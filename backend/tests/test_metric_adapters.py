@@ -16,7 +16,7 @@ def test_ragas_adapter_maps_fields_and_threshold(monkeypatch):
             captured.update(kwargs)
             return Result()
 
-    monkeypatch.setattr(ragas, "_make_metric", lambda name, judge: Metric())
+    monkeypatch.setattr(ragas, "_make_metric", lambda *args: Metric())
     result = ragas.score_metric(
         "faithfulness",
         EvalRow(
@@ -52,7 +52,7 @@ def test_ragas_context_relevance_maps_retrieval_fields(monkeypatch):
             captured.update(kwargs)
             return Result()
 
-    monkeypatch.setattr(ragas, "_make_metric", lambda name, judge: Metric())
+    monkeypatch.setattr(ragas, "_make_metric", lambda *args: Metric())
     result = ragas.score_metric(
         "context_relevance",
         EvalRow(
@@ -902,3 +902,486 @@ def test_score_metric_releases_registry_even_when_measure_raises(monkeypatch):
         assert _MLLM_IMAGE_REGISTRY[unrelated._id] is unrelated
     finally:
         _MLLM_IMAGE_REGISTRY.pop(unrelated._id, None)
+
+
+def test_deepeval_turns_carry_context_and_tools():
+    from app.evals.deepeval import _deepeval_turns
+    from app.evals.samples import ConversationSample
+
+    sample = ConversationSample.model_validate({"turns": [
+        {"role": "user", "content": "Refund policy?"},
+        {
+            "role": "assistant",
+            "content": "30 days.",
+            "retrieval_context": ["Refunds within 30 days."],
+            "tools_called": [{"name": "search", "arguments": {"q": "refund"}}],
+        },
+    ]})
+
+    user, assistant = _deepeval_turns(sample)
+
+    assert user.retrieval_context is None and not user.tools_called
+    assert assistant.retrieval_context == ["Refunds within 30 days."]
+    assert assistant.tools_called[0].name == "search"
+    assert assistant.tools_called[0].input_parameters == {"q": "refund"}
+
+
+def test_new_deepeval_constructors_map_config(monkeypatch):
+    from deepeval import metrics
+
+    from app.evals import deepeval
+    from app.evals.base import JudgeConfig
+
+    captured = {}
+
+    def factory(name):
+        def build(**kwargs):
+            captured[name] = kwargs
+            return object()
+
+        return build
+
+    names = (
+        "ExactMatchMetric",
+        "ArgumentCorrectnessMetric",
+        "StepEfficiencyMetric",
+        "TurnFaithfulnessMetric",
+        "TurnContextualRelevancyMetric",
+        "KnowledgeRetentionMetric",
+        "GoalAccuracyMetric",
+    )
+    for name in names:
+        monkeypatch.setattr(metrics, name, factory(name))
+    monkeypatch.setattr(deepeval, "deepeval_llm", lambda judge: "judge-model")
+    judge = JudgeConfig("openai", "model", "key")
+
+    deepeval._make_metric("exact_match", None, {})
+    deepeval._make_metric("turn_faithfulness", judge, {})
+    deepeval._make_metric("turn_contextual_relevancy", judge, {"window_size": 4})
+    for name in ("argument_correctness", "step_efficiency", "knowledge_retention", "goal_accuracy"):
+        deepeval._make_metric(name, judge, {"threshold": 0.7, "strict_mode": True})
+
+    assert captured["ExactMatchMetric"] == {"threshold": 1.0}
+    assert captured["TurnFaithfulnessMetric"]["window_size"] == 10
+    assert captured["TurnContextualRelevancyMetric"]["window_size"] == 4
+    for name in (
+        "ArgumentCorrectnessMetric",
+        "StepEfficiencyMetric",
+        "KnowledgeRetentionMetric",
+        "GoalAccuracyMetric",
+    ):
+        assert captured[name] == {
+            "threshold": 0.7,
+            "model": "judge-model",
+            "async_mode": False,
+            "include_reason": True,
+            "strict_mode": True,
+        }
+
+
+def test_exact_and_pattern_match_score_without_a_judge():
+    from app.evals.deepeval import score_metric
+    from app.evals.samples import SingleTurnSample
+
+    row = SingleTurnSample(input="q", actual_output="AB-1234", expected_output="AB-1234")
+    miss = SingleTurnSample(input="q", actual_output="AB-1234", expected_output="AB-9999")
+
+    hit = score_metric("exact_match", row, None, {})
+    assert (hit.metric, hit.score, hit.passed) == ("deepeval.exact_match", 1.0, True)
+    assert hit.usage is None and hit.estimated_cost is None
+    assert score_metric("exact_match", miss, None, {}).passed is False
+    assert score_metric("pattern_match", row, None, {"pattern": r"^[A-Z]{2}-\d{4}$"}).score == 1.0
+    assert score_metric("pattern_match", row, None, {"pattern": r"^\d+$"}).passed is False
+    assert score_metric("pattern_match", row, None, {"pattern": "ab-1234", "ignore_case": True}).passed is True
+
+
+@pytest.mark.parametrize("name", ["turn_faithfulness", "turn_contextual_relevancy"])
+@pytest.mark.parametrize("context", [None, []])
+def test_turn_rag_metrics_fail_the_row_without_turn_context(monkeypatch, name, context):
+    from app.evals import deepeval
+    from app.evals.base import JudgeConfig
+    from app.evals.samples import ConversationSample
+
+    monkeypatch.setattr(deepeval, "_make_metric", lambda *args: object())
+    sample = ConversationSample.model_validate({"turns": [
+        {"role": "user", "content": "Refund policy?"},
+        {"role": "assistant", "content": "30 days.", "retrieval_context": context},
+    ]})
+
+    with pytest.raises(ValueError, match="retrieval_context on every assistant turn"):
+        deepeval.score_metric(name, sample, JudgeConfig("openai", "model", "key"), {})
+
+
+def test_turn_rag_metric_passes_turn_context_to_the_metric(monkeypatch):
+    from app.evals import deepeval
+    from app.evals.base import JudgeConfig
+    from app.evals.samples import ConversationSample
+
+    captured = {}
+
+    class Metric:
+        reason = "grounded"
+
+        def measure(self, test_case, **kwargs):
+            captured["turns"] = test_case.turns
+            return 0.8
+
+        def is_successful(self):
+            return True
+
+    monkeypatch.setattr(deepeval, "_make_metric", lambda *args: Metric())
+    sample = ConversationSample.model_validate({"turns": [
+        {"role": "user", "content": "Refund policy?"},
+        {"role": "assistant", "content": "30 days.", "retrieval_context": ["Refunds within 30 days."]},
+    ]})
+
+    result = deepeval.score_metric(
+        "turn_faithfulness", sample, JudgeConfig("openai", "model", "key"), {}
+    )
+
+    assert captured["turns"][1].retrieval_context == ["Refunds within 30 days."]
+    assert (result.metric, result.score) == ("deepeval.turn_faithfulness", 0.8)
+
+
+def test_exact_match_needs_expected_output():
+    from app.evals.deepeval import score_metric
+    from app.evals.samples import SingleTurnSample
+
+    with pytest.raises(ValueError, match="needs an expected output"):
+        score_metric("exact_match", SingleTurnSample(input="q", actual_output="a"), None, {})
+
+
+def test_argument_correctness_needs_called_tools(monkeypatch):
+    from app.evals import deepeval
+    from app.evals.base import JudgeConfig
+    from app.evals.samples import AgentTraceSample
+
+    monkeypatch.setattr(deepeval, "_make_metric", lambda *args: object())
+    sample = AgentTraceSample.model_validate({
+        "input": "q", "actual_output": "a", "agent_trace": [{"type": "llm"}],
+    })
+
+    with pytest.raises(ValueError, match="at least one called tool"):
+        deepeval.score_metric(
+            "argument_correctness", sample, JudgeConfig("openai", "model", "key"), {}
+        )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "argument_correctness",
+        "step_efficiency",
+        "turn_faithfulness",
+        "turn_contextual_relevancy",
+        "knowledge_retention",
+        "goal_accuracy",
+    ],
+)
+def test_new_judged_metrics_require_judge(name):
+    from app.evals import deepeval
+
+    with pytest.raises(ValueError, match="requires a judge"):
+        deepeval._make_metric(name, None, {})
+
+
+def _tool_trace(called, expected=({"name": "get_weather", "arguments": {"city": "Hanoi"}},)):
+    from app.evals.samples import AgentTraceSample
+
+    return AgentTraceSample.model_validate({
+        "input": "Weather in Hanoi?",
+        "actual_output": "Sunny.",
+        "agent_trace": [{"type": "tool", "name": "get_weather"}],
+        "tools_called": called,
+        "expected_tools": list(expected),
+    })
+
+
+def test_tool_call_f1_scores_trace_without_a_judge():
+    from app.evals.ragas import score_metric
+
+    exact = score_metric(
+        "tool_call_f1",
+        _tool_trace([{"name": "get_weather", "arguments": {"city": "Hanoi"}}]),
+        None,
+        {},
+    )
+    assert (exact.metric, exact.score, exact.passed) == ("ragas.tool_call_f1", 1.0, None)
+    assert exact.usage is None and exact.estimated_cost is None
+
+    wrong_args = score_metric(
+        "tool_call_f1",
+        _tool_trace([{"name": "get_weather", "arguments": {"city": "Hue"}}]),
+        None,
+        {},
+    )
+    assert wrong_args.score == 0.0
+
+    extra = score_metric(
+        "tool_call_f1",
+        _tool_trace([
+            {"name": "get_weather", "arguments": {"city": "Hanoi"}},
+            {"name": "search", "arguments": {"q": "weather"}},
+        ]),
+        None,
+        {"threshold": 0.9},
+    )
+    assert 0.6 < extra.score < 0.7
+    assert extra.passed is False
+
+    assert score_metric("tool_call_f1", _tool_trace([]), None, {"threshold": 0.5}).passed is False
+
+
+def test_tool_call_f1_needs_expected_tools():
+    from app.evals.ragas import score_metric
+
+    with pytest.raises(ValueError, match="at least one expected tool"):
+        score_metric(
+            "tool_call_f1",
+            _tool_trace([{"name": "get_weather"}], expected=()),
+            None,
+            {},
+        )
+
+
+def test_factual_correctness_maps_fields_and_mode(monkeypatch):
+    from ragas.metrics import collections
+
+    from app.evals import ragas
+    from app.evals.base import JudgeConfig
+    from app.evals.samples import SingleTurnSample
+
+    captured = {}
+
+    class Result:
+        value = 0.75
+        reason = None
+
+    class FakeFactualCorrectness:
+        def __init__(self, llm, mode="f1"):
+            self.llm = llm
+            captured["init"] = (llm, mode)
+
+        def score(self, **kwargs):
+            captured["score"] = kwargs
+            return Result()
+
+    monkeypatch.setattr(collections, "FactualCorrectness", FakeFactualCorrectness)
+    monkeypatch.setattr(ragas, "ragas_llm", lambda judge: "llm")
+    monkeypatch.setattr(ragas, "usage_snapshot", lambda llm: (None, None))
+    row = SingleTurnSample(
+        input="Where is the tower?", actual_output="In Paris.", expected_output="Paris."
+    )
+
+    result = ragas.score_metric(
+        "factual_correctness",
+        row,
+        JudgeConfig("openai", "model", "key"),
+        {"mode": "recall", "threshold": 0.7},
+    )
+
+    assert captured["init"] == ("llm", "recall")
+    assert captured["score"] == {"response": "In Paris.", "reference": "Paris."}
+    assert (result.metric, result.score, result.passed) == (
+        "ragas.factual_correctness",
+        0.75,
+        True,
+    )
+
+
+def test_factual_correctness_needs_expected_output(monkeypatch):
+    from app.evals import ragas
+    from app.evals.base import JudgeConfig
+    from app.evals.samples import SingleTurnSample
+
+    monkeypatch.setattr(ragas, "ragas_llm", lambda judge: "llm")
+    with pytest.raises(ValueError, match="needs an expected output"):
+        ragas.score_metric(
+            "factual_correctness",
+            SingleTurnSample(input="q", actual_output="a"),
+            JudgeConfig("openai", "model", "key"),
+            {},
+        )
+
+
+def test_judged_ragas_metric_requires_judge():
+    from app.evals import ragas
+    from app.evals.samples import SingleTurnSample
+
+    with pytest.raises(ValueError, match="requires a judge"):
+        ragas.score_metric(
+            "faithfulness", SingleTurnSample(input="q", actual_output="a"), None, {}
+        )
+
+
+def _judge():
+    from app.evals.base import JudgeConfig
+
+    return JudgeConfig("openai", "model", "key")
+
+
+@pytest.mark.parametrize("name", ["turn_faithfulness", "turn_contextual_relevancy"])
+def test_turn_rag_metrics_need_context_on_every_assistant_turn(monkeypatch, name):
+    from app.evals import deepeval
+    from app.evals.samples import ConversationSample
+
+    monkeypatch.setattr(deepeval, "_make_metric", lambda *args: object())
+    sample = ConversationSample.model_validate({"turns": [
+        {"role": "user", "content": "Refund policy?"},
+        {"role": "assistant", "content": "30 days."},
+        {"role": "user", "content": "How long does it take?"},
+        {"role": "assistant", "content": "5 days.", "retrieval_context": ["5 business days."]},
+    ]})
+
+    with pytest.raises(ValueError, match="every assistant turn; assistant turn 1 has none"):
+        deepeval.score_metric(name, sample, _judge(), {})
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["turn_faithfulness", "turn_contextual_relevancy", "knowledge_retention", "goal_accuracy"],
+)
+def test_new_conversation_metrics_start_at_the_first_user_turn(monkeypatch, name):
+    from app.evals import deepeval
+    from app.evals.samples import ConversationSample
+
+    captured = {}
+
+    class Metric:
+        reason = None
+
+        def measure(self, test_case, **kwargs):
+            captured["roles"] = [turn.role for turn in test_case.turns]
+            return 1.0
+
+        def is_successful(self):
+            return True
+
+    monkeypatch.setattr(deepeval, "_make_metric", lambda *args: Metric())
+    greeting_first = ConversationSample.model_validate({"turns": [
+        {"role": "assistant", "content": "Hello!", "retrieval_context": ["Greeting."]},
+        {"role": "user", "content": "Rebook my flight."},
+        {"role": "assistant", "content": "Done.", "retrieval_context": ["Rebooked."]},
+    ]})
+    deepeval.score_metric(name, greeting_first, _judge(), {})
+    assert captured["roles"] == ["user", "assistant"]
+
+    no_exchange = ConversationSample.model_validate({"turns": [
+        {"role": "assistant", "content": "Hello!", "retrieval_context": ["Greeting."]},
+        {"role": "user", "content": "Rebook my flight."},
+    ]})
+    with pytest.raises(ValueError, match="assistant turn after a user turn"):
+        deepeval.score_metric(name, no_exchange, _judge(), {})
+
+
+def test_exact_match_treats_a_blank_expected_output_as_missing():
+    from app.evals.deepeval import score_metric
+    from app.evals.samples import SingleTurnSample
+
+    with pytest.raises(ValueError, match="needs an expected output"):
+        score_metric(
+            "exact_match",
+            SingleTurnSample(input="q", actual_output="a", expected_output=""),
+            None,
+            {},
+        )
+
+
+def test_pattern_match_default_accepts_any_non_empty_answer():
+    from app.evals.base import PatternMatchConfig
+    from app.evals.deepeval import score_metric
+    from app.evals.samples import SingleTurnSample
+
+    row = SingleTurnSample(input="q", actual_output="line one\nline two")
+    assert score_metric("pattern_match", row, None, {}).score == 1.0
+    assert score_metric(
+        "pattern_match", row, None, PatternMatchConfig().model_dump()
+    ).score == 1.0
+
+
+@pytest.mark.parametrize("pattern", [" ", "a\\ "])
+def test_pattern_is_validated_the_way_it_is_run(pattern):
+    from pydantic import ValidationError
+
+    from app.evals.base import PatternMatchConfig
+
+    with pytest.raises(ValidationError):
+        PatternMatchConfig(pattern=pattern)
+
+
+def test_turns_template_keeps_its_shape_for_plain_conversations():
+    from app.endpoints import render_template
+    from app.evals.samples import ConversationSample
+
+    sample = ConversationSample.model_validate({"turns": [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": "hello"},
+        {"role": "user", "content": "refund?"},
+        {"role": "assistant", "content": "30 days", "retrieval_context": ["30 days."]},
+    ]})
+    turns = render_template("{{turns}}", sample)
+
+    assert "retrieval_context" not in turns[1] and "tools_called" not in turns[1]
+    assert turns[3]["retrieval_context"] == ["30 days."]
+
+
+def test_pattern_match_gives_up_on_a_runaway_pattern(monkeypatch):
+    from app.evals import deepeval
+    from app.evals.samples import SingleTurnSample
+
+    monkeypatch.setattr(deepeval, "PATTERN_TIMEOUT_SECONDS", 0.05)
+    row = SingleTurnSample(input="q", actual_output="a" * 60)
+
+    with pytest.raises(ValueError, match="took too long"):
+        deepeval.score_metric("pattern_match", row, None, {"pattern": "(a|aa)+c"})
+
+
+def test_pattern_match_scores_an_empty_answer_as_a_miss():
+    from app.evals.deepeval import score_metric
+    from app.evals.samples import SingleTurnSample
+
+    result = score_metric(
+        "pattern_match", SingleTurnSample(input="q", actual_output=""), None, {}
+    )
+    assert (result.score, result.passed) == (0.0, False)
+
+
+@pytest.mark.parametrize("model", ["ExactMatchConfig", "PatternMatchConfig"])
+def test_binary_metrics_reject_a_zero_threshold(model):
+    from pydantic import ValidationError
+
+    from app.evals import base
+
+    with pytest.raises(ValidationError):
+        getattr(base, model)(threshold=0)
+
+
+@pytest.mark.parametrize("name", ["turn_faithfulness", "turn_contextual_relevancy"])
+def test_turn_rag_metrics_treat_blank_context_as_missing(monkeypatch, name):
+    from app.evals import deepeval
+    from app.evals.samples import ConversationSample
+
+    monkeypatch.setattr(deepeval, "_make_metric", lambda *args: object())
+    sample = ConversationSample.model_validate({"turns": [
+        {"role": "user", "content": "Refund policy?"},
+        {"role": "assistant", "content": "30 days.", "retrieval_context": ["  "]},
+    ]})
+
+    with pytest.raises(ValueError, match="assistant turn 1 has none"):
+        deepeval.score_metric(name, sample, _judge(), {})
+
+
+def test_tool_call_f1_matches_a_name_only_expected_tool_by_name():
+    from app.evals.ragas import score_metric
+
+    row = _tool_trace(
+        [{"name": "get_weather", "arguments": {"city": "Hanoi"}}],
+        expected=({"name": "get_weather"},),
+    )
+    assert score_metric("tool_call_f1", row, None, {}).score == 1.0
+
+    wrong_tool = _tool_trace(
+        [{"name": "send_email", "arguments": {"to": "a"}}],
+        expected=({"name": "get_weather"},),
+    )
+    assert score_metric("tool_call_f1", wrong_tool, None, {}).score == 0.0

@@ -165,6 +165,60 @@ class TurnRelevancyConfig(ConversationWindowConfig):
     window_size: int = Field(default=10, ge=1, le=100)
 
 
+class TurnRagConfig(DeepEvalMetricConfig):
+    window_size: int = Field(
+        default=10,
+        ge=1,
+        le=100,
+        description="Turns judged together: each turn is scored with the messages and retrieved context of up to this many turns before it. Use 1 to judge every turn only against its own context.",
+    )
+
+
+class FactualCorrectnessConfig(MetricConfig):
+    mode: Literal["f1", "precision", "recall"] = Field(
+        default="f1",
+        description=(
+            "precision: share of answer claims the reference supports. "
+            "recall: share of reference claims the answer covers. f1: both."
+        ),
+    )
+
+
+class ExactMatchConfig(MetricConfig):
+    threshold: float = Field(
+        default=1.0, gt=0.0, le=1.0, description="Pass threshold above 0, up to 1."
+    )
+
+
+class PatternMatchConfig(MetricConfig):
+    threshold: float = Field(
+        default=1.0, gt=0.0, le=1.0, description="Pass threshold above 0, up to 1."
+    )
+    pattern: str = Field(
+        default="(?s).+",
+        min_length=1,
+        max_length=2000,
+        description="Regular expression the whole output must match.",
+    )
+    ignore_case: bool = Field(
+        default=False, description="Match letters regardless of case."
+    )
+
+    @field_validator("pattern")
+    @classmethod
+    def compilable_pattern(cls, value: str) -> str:
+        import regex
+
+        # The metric strips the pattern before compiling it, so validate that.
+        if not value.strip():
+            raise ValueError("pattern must not be blank")
+        try:
+            regex.compile(value.strip())
+        except regex.error as exc:
+            raise ValueError("pattern is not a valid regular expression") from exc
+        return value
+
+
 @dataclass(frozen=True)
 class JudgeConfig:
     provider: str  # 'openai' | 'anthropic' | 'openai_compatible'

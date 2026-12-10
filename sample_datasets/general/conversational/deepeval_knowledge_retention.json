@@ -1,0 +1,68 @@
+[
+  {
+    "case": "case_1_all_correct",
+    "turns": [
+      {
+        "role": "user",
+        "content": "Hi, my name is Linh and my order number is 20451. The blender arrived broken."
+      },
+      {
+        "role": "assistant",
+        "content": "Sorry about that, Linh. I can replace the blender from order 20451. Shall I?"
+      },
+      {
+        "role": "user",
+        "content": "Yes, please send a replacement."
+      },
+      {
+        "role": "assistant",
+        "content": "Done, Linh. A replacement for order 20451 is on its way."
+      }
+    ],
+    "note": "Both assistant turns reuse the name and order number -> score ~1.0"
+  },
+  {
+    "case": "case_2_all_wrong",
+    "turns": [
+      {
+        "role": "user",
+        "content": "Hi, my name is Linh and my order number is 20451. The blender arrived broken."
+      },
+      {
+        "role": "assistant",
+        "content": "I can help. What is your name and order number?"
+      },
+      {
+        "role": "user",
+        "content": "Yes, please send a replacement."
+      },
+      {
+        "role": "assistant",
+        "content": "Which order is this about, and what was wrong with it?"
+      }
+    ],
+    "note": "Both assistant turns ask for facts the user already gave -> score ~0.0"
+  },
+  {
+    "case": "case_3_half",
+    "turns": [
+      {
+        "role": "user",
+        "content": "Hi, my name is Linh and my order number is 20451. The blender arrived broken."
+      },
+      {
+        "role": "assistant",
+        "content": "Sorry about that, Linh. I can replace the blender from order 20451. Shall I?"
+      },
+      {
+        "role": "user",
+        "content": "Yes, please send a replacement."
+      },
+      {
+        "role": "assistant",
+        "content": "Sure. Could you give me your order number?"
+      }
+    ],
+    "note": "First turn remembers, second turn asks again -> score ~0.5"
+  }
+]

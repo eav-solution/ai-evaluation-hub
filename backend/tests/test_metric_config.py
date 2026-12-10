@@ -135,3 +135,29 @@ def test_metric_specific_config_defaults_and_dynamic_requirements():
     geval = METRICS["deepeval.geval"]
     config = geval.validate_config({"evaluation_fields": ["expected_output"]})
     assert geval.requirements(config) == frozenset({"expected_output"})
+
+
+def test_new_metric_configs_validate():
+    from app.evals.registry import METRICS
+
+    assert METRICS["ragas.factual_correctness"].validate_config({})["mode"] == "f1"
+    assert METRICS["deepeval.exact_match"].validate_config({})["threshold"] == 1.0
+    assert METRICS["deepeval.turn_faithfulness"].validate_config({})["window_size"] == 10
+    assert (
+        METRICS["deepeval.turn_contextual_relevancy"].validate_config({})["window_size"]
+        == 10
+    )
+    assert METRICS["ragas.tool_call_f1"].validate_config({}) == {"threshold": None}
+
+    pattern = METRICS["deepeval.pattern_match"]
+    assert pattern.default_config() == {
+        "threshold": 1.0,
+        "pattern": "(?s).+",
+        "ignore_case": False,
+    }
+    assert pattern.validate_config({"pattern": r"^\d{4}$"})["pattern"] == r"^\d{4}$"
+    for bad in ({"pattern": "("}, {"pattern": ""}, {"pattern": "x" * 2001}):
+        with pytest.raises(ValidationError):
+            pattern.validate_config(bad)
+    with pytest.raises(ValidationError):
+        METRICS["ragas.factual_correctness"].validate_config({"mode": "bleu"})

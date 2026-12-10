@@ -1,0 +1,116 @@
+[
+  {
+    "case": "case_1_all_correct",
+    "input": "What is the status of order 20451?",
+    "actual_output": "Order 20451 has shipped.",
+    "agent_trace": [
+      {
+        "type": "tool",
+        "name": "lookup_order",
+        "input": {
+          "order_id": "20451"
+        },
+        "output": {
+          "status": "shipped"
+        }
+      }
+    ],
+    "note": "One necessary step -> score ~1.0"
+  },
+  {
+    "case": "case_2_all_wrong",
+    "input": "What is the status of order 20451?",
+    "actual_output": "Order 20451 has shipped.",
+    "agent_trace": [
+      {
+        "type": "tool",
+        "name": "search_web",
+        "input": {
+          "q": "order status meaning"
+        },
+        "output": {
+          "results": []
+        }
+      },
+      {
+        "type": "tool",
+        "name": "read_faq",
+        "input": {
+          "topic": "returns"
+        },
+        "output": {
+          "text": "Returns within 30 days."
+        }
+      },
+      {
+        "type": "tool",
+        "name": "lookup_order",
+        "input": {
+          "order_id": "20451"
+        },
+        "output": {
+          "status": "shipped"
+        }
+      },
+      {
+        "type": "tool",
+        "name": "lookup_order",
+        "input": {
+          "order_id": "20451"
+        },
+        "output": {
+          "status": "shipped"
+        }
+      },
+      {
+        "type": "tool",
+        "name": "search_web",
+        "input": {
+          "q": "order status meaning"
+        },
+        "output": {
+          "results": []
+        }
+      },
+      {
+        "type": "tool",
+        "name": "lookup_order",
+        "input": {
+          "order_id": "20451"
+        },
+        "output": {
+          "status": "shipped"
+        }
+      }
+    ],
+    "note": "Unrelated searches and repeated lookups -> score ~0.0"
+  },
+  {
+    "case": "case_3_half",
+    "input": "What is the status of order 20451?",
+    "actual_output": "Order 20451 has shipped.",
+    "agent_trace": [
+      {
+        "type": "tool",
+        "name": "lookup_order",
+        "input": {
+          "order_id": "20451"
+        },
+        "output": {
+          "status": "shipped"
+        }
+      },
+      {
+        "type": "tool",
+        "name": "lookup_order",
+        "input": {
+          "order_id": "20451"
+        },
+        "output": {
+          "status": "shipped"
+        }
+      }
+    ],
+    "note": "One useful step, one redundant repeat -> score in the middle"
+  }
+]

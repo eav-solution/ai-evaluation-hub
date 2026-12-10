@@ -21,35 +21,105 @@ from app.evals.samples import (
 
 
 _MCP_SINGLE_TURN_METRICS = {"mcp_use"}
+# Upstream pairs each assistant turn with the user turns before it; anything
+# ahead of the first user turn (a greeting) would hide the user's message.
+_EXCHANGE_METRICS = {
+    "turn_faithfulness",
+    "turn_contextual_relevancy",
+    "knowledge_retention",
+    "goal_accuracy",
+}
+
+
+def _from_first_user_turn(row: ConversationSample) -> ConversationSample:
+    turns = row.turns
+    start = next((i for i, turn in enumerate(turns) if turn.role == "user"), len(turns))
+    turns = turns[start:]
+    if not any(turn.role == "assistant" for turn in turns):
+        raise ValueError("Conversation needs an assistant turn after a user turn")
+    return row.model_copy(update={"turns": turns})
+
+
+# A user's regex runs in the worker; a catastrophic one must not hang it.
+PATTERN_TIMEOUT_SECONDS = 1.0
+
+
+def _pattern_match(row, options: dict) -> MetricScore:
+    """Same rules as DeepEval's PatternMatchMetric (both sides stripped, whole
+    answer must match), on an engine that can time out."""
+    import regex
+
+    pattern = options.get("pattern", "(?s).+").strip()
+    flags = regex.IGNORECASE if options.get("ignore_case") else 0
+    try:
+        matched = regex.fullmatch(
+            pattern,
+            row.actual_output.strip(),
+            flags,
+            timeout=PATTERN_TIMEOUT_SECONDS,
+        )
+    except TimeoutError as exc:
+        raise ValueError(
+            "Pattern took too long to match; simplify the regular expression"
+        ) from exc
+    score = 1.0 if matched else 0.0
+    return MetricScore(
+        metric="deepeval.pattern_match",
+        score=score,
+        reason=(
+            f"The output matches the pattern {pattern!r}."
+            if matched
+            else f"The output does not match the pattern {pattern!r}."
+        ),
+        passed=score >= options.get("threshold", 1.0),
+    )
+
+
+_TURN_RAG_METRICS = {
+    "turn_faithfulness": "Turn faithfulness",
+    "turn_contextual_relevancy": "Turn contextual relevancy",
+}
 
 
 def _make_metric(name: str, judge: JudgeConfig | None, config: dict | None):
     from deepeval.metrics import (
         AgentLoopDetectionMetric,
         AnswerRelevancyMetric,
+        ArgumentCorrectnessMetric,
         BiasMetric,
         ContextualRelevancyMetric,
         ConversationCompletenessMetric,
+        ExactMatchMetric,
         FaithfulnessMetric,
         GEval,
+        GoalAccuracyMetric,
         HallucinationMetric,
         ImageCoherenceMetric,
         ImageHelpfulnessMetric,
         JsonCorrectnessMetric,
+        KnowledgeRetentionMetric,
         MCPTaskCompletionMetric,
         MCPUseMetric,
         PIILeakageMetric,
-        PromptAlignmentMetric,
+            PromptAlignmentMetric,
         RoleAdherenceMetric,
+        StepEfficiencyMetric,
         ToxicityMetric,
         TaskCompletionMetric,
         ToolCorrectnessMetric,
+        TurnContextualRelevancyMetric,
+        TurnFaithfulnessMetric,
         TurnRelevancyMetric,
     )
     from deepeval.test_case import SingleTurnParams, ToolCallParams
 
     options = config or {}
-    deterministic_names = {"tool_correctness", "agent_loop_detection"}
+    deterministic_names = {
+        "tool_correctness",
+        "agent_loop_detection",
+        "exact_match",
+        "pattern_match",
+    }
     if judge is None and name not in deterministic_names:
         raise ValueError(f"DeepEval metric '{name}' requires a judge")
     judge_model = deepeval_llm(judge) if judge is not None else None
@@ -138,6 +208,21 @@ def _make_metric(name: str, judge: JudgeConfig | None, config: dict | None):
         "role_adherence": lambda: RoleAdherenceMetric(**reasoned),
         "mcp_task_completion": lambda: MCPTaskCompletionMetric(**reasoned),
         "mcp_use": lambda: MCPUseMetric(**reasoned),
+        "exact_match": lambda: ExactMatchMetric(
+            threshold=options.get("threshold", 1.0)
+        ),
+        "argument_correctness": lambda: ArgumentCorrectnessMetric(**reasoned),
+        "step_efficiency": lambda: StepEfficiencyMetric(**reasoned),
+        "turn_faithfulness": lambda: TurnFaithfulnessMetric(
+            window_size=options.get("window_size", 10),
+            **reasoned,
+        ),
+        "turn_contextual_relevancy": lambda: TurnContextualRelevancyMetric(
+            window_size=options.get("window_size", 10),
+            **reasoned,
+        ),
+        "knowledge_retention": lambda: KnowledgeRetentionMetric(**reasoned),
+        "goal_accuracy": lambda: GoalAccuracyMetric(**reasoned),
         "image_coherence": lambda: ImageCoherenceMetric(
             max_context_size=options.get("max_context_size"),
             threshold=options.get("threshold", 0.5),
@@ -194,7 +279,13 @@ def _deepeval_turns(sample: ConversationSample):
     from deepeval.test_case import Turn
 
     turns = [
-        Turn(role=turn.role, content=turn.content)
+        Turn(
+            role=turn.role,
+            content=turn.content,
+            retrieval_context=turn.retrieval_context,
+            tools_called=[_deepeval_tool_call(tool) for tool in turn.tools_called]
+            or None,
+        )
         for turn in sample.turns
         if turn.role in ("user", "assistant")
     ]
@@ -358,11 +449,25 @@ def _test_case(row: EvaluationSample, name: str):
             raise ValueError("MCP metadata needs at least one server")
         if name == "mcp_use" and not row.mcp_events:
             raise ValueError("MCP use needs at least one event")
+        if name in _EXCHANGE_METRICS:
+            row = _from_first_user_turn(row)
+        if name in _TURN_RAG_METRICS:
+            # Upstream scores a turn without context as perfect, so one bare
+            # turn would silently lift the score.
+            assistant = [turn for turn in row.turns if turn.role == "assistant"]
+            for number, turn in enumerate(assistant, start=1):
+                if not any(chunk.strip() for chunk in turn.retrieval_context or []):
+                    raise ValueError(
+                        f"{_TURN_RAG_METRICS[name]} needs retrieval_context on "
+                        f"every assistant turn; assistant turn {number} has none"
+                    )
         if name in _MCP_SINGLE_TURN_METRICS:
             return _mcp_llm_test_case(row)
         return _conversational_test_case(row)
 
     if isinstance(row, AgentTraceSample):
+        if name == "argument_correctness" and not row.tools_called:
+            raise ValueError("Argument correctness needs at least one called tool")
         test_case = LLMTestCase(
             input=row.input,
             actual_output=row.actual_output,
@@ -374,6 +479,8 @@ def _test_case(row: EvaluationSample, name: str):
         test_case._trace_dict = _trace_dict(row)
         return test_case
 
+    if name == "exact_match" and not row.expected_output:
+        raise ValueError("Exact match needs an expected output")
     return LLMTestCase(
         input=row.input,
         actual_output=row.actual_output,
@@ -395,7 +502,8 @@ def score_metric(
     judge: JudgeConfig | None,
     config: dict | None = None,
 ) -> MetricScore:
-
+    if name == "pattern_match":
+        return _pattern_match(row, config or {})
     metric = _make_metric(name, judge, config)
     created_image_ids: list[str] = []
     if isinstance(row, MultimodalSample):

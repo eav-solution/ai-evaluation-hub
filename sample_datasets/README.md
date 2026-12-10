@@ -8,7 +8,7 @@ Mỗi metric có **1 file riêng, đúng 3 records** theo thứ tự cố địn
 | 2 | `case_2_all_wrong` | Toàn bộ sai | Tệ nhất (~0.0, hoặc ~1.0 với metric "lower is better") |
 | 3 | `case_3_half` | Nửa đúng, nửa sai | Quanh giữa (~0.5) |
 
-\* Metric dùng LLM judge cho điểm **xấp xỉ** — quan trọng là thứ tự record 1 > record 3 > record 2 (hoặc ngược lại với lower-is-better). Hai metric deterministic (Tool Correctness, Agent Loop Detection) cho điểm chính xác tuyệt đối, ghi rõ bên dưới.
+\* Metric dùng LLM judge cho điểm **xấp xỉ** — quan trọng là thứ tự record 1 > record 3 > record 2 (hoặc ngược lại với lower-is-better). Năm metric deterministic (Tool Correctness, Agent Loop Detection, Tool Call F1, Exact Match, Pattern Match) cho điểm chính xác tuyệt đối, ghi rõ bên dưới.
 
 Cột `case` và `note` chỉ để đọc — **không cần map** khi cấu hình dataset. Các cột còn lại đặt tên trùng khớp schema field của app, map 1:1 là chạy.
 
@@ -26,6 +26,7 @@ Nội dung toàn kiến thức phổ thông (màu sắc, số học, con vật) 
 | `ragas_answer_relevancy.csv` | Answer Relevancy (RAGAS) — cần cấu hình **embedding** | input, actual_output | cao / ~0.0 / giữa |
 | `deepeval_answer_relevancy.csv` | Answer Relevancy (DeepEval) | input, actual_output | ~1.0 / ~0.0 / ~0.5 |
 | `deepeval_faithfulness.csv` | Faithfulness (DeepEval) | input, actual_output, retrieval_contexts | ~1.0 / ~0.0 / ~0.5 |
+| `ragas_factual_correctness.csv` | Factual Correctness (RAGAS) | input, actual_output, expected_output | ~1.0 / ~0.0 / ~0.5 |
 
 Cách kiểm: câu trả lời có 2 mệnh đề (vd. "sky is blue" + "grass is green"). R1 cả 2 khớp context, R2 cả 2 trái context, R3 khớp 1 trái 1.
 
@@ -40,6 +41,17 @@ Cách kiểm: câu trả lời có 2 mệnh đề (vd. "sky is blue" + "grass is
 
 Lưu ý Context Precision R3: context đúng bị xếp **sau** context sai → precision@2 = 0.5 (metric này chấm thứ hạng).
 
+### `rag/conversational/`
+
+Files JSON. Sample kind: `conversation` — map turns. Mỗi lượt assistant mang `retrieval_context` riêng (danh sách đoạn văn đã truy xuất cho lượt đó); chỉ cần một lượt assistant thiếu trường này là metric báo lỗi cho record (không chấm điểm). Metric chấm theo cửa sổ trượt (mặc định 10 lượt): mỗi lượt được xét cùng tin nhắn và context của các lượt trước, nên R3 thường ra quanh 0.75 thay vì đúng 0.5; đặt Window size = 1 để chấm từng lượt riêng.
+
+| File | Metric | Điểm kỳ vọng (R1 / R2 / R3) |
+|---|---|---|
+| `deepeval_turn_faithfulness.json` | Turn Faithfulness | ~1.0 / ~0.0 / giữa (~0.5–0.75) |
+| `deepeval_turn_contextual_relevancy.json` | Turn Contextual Relevancy | ~1.0 / ~0.0 / giữa (~0.5–0.75) |
+
+Mẫu chung: 2 lượt assistant. Faithfulness: R1 cả 2 bám context, R2 cả 2 bịa, R3 bám 1 bịa 1. Contextual Relevancy: câu trả lời giữ nguyên, chỉ đổi context — R1 context đúng chủ đề cả 2 lượt, R2 lạc đề cả 2, R3 đúng 1 lạc 1.
+
 ---
 
 ## Agentic
@@ -52,6 +64,7 @@ Files JSON (nested trace). Sample kind: `agent_trace` — map input, actual_outp
 |---|---|---|
 | `deepeval_task_completion.json` | Task Completion (LLM judge) | cao / thấp / giữa |
 | `deepeval_agent_loop_detection.json` | Agent Loop Detection (**deterministic**) | **1.0 / 0.35 / 0.6** — chính xác tuyệt đối |
+| `deepeval_step_efficiency.json` | Step Efficiency (LLM judge) | cao / thấp / giữa |
 
 Loop Detection: R2 là vòng lặp settings→home→settings (0.35 là **sàn điểm** của metric, không xuống 0); R3 gọi lặp `check_order_status` 6 lần y hệt rồi mới hoàn thành việc.
 
@@ -61,7 +74,22 @@ Loop Detection: R2 là vòng lặp settings→home→settings (0.35 là **sàn �
 |---|---|---|
 | `deepeval_tool_correctness.json` | Tool Correctness (**deterministic**, so tên tool) | **1.0 / 0.0 / 0.5** — chính xác tuyệt đối |
 
+| `deepeval_argument_correctness.json` | Argument Correctness (LLM judge) — map input, actual_output, agent_trace, tools_called | ~1.0 / ~0.0 / ~0.5 |
+| `ragas_tool_call_f1.json` | Tool Call F1 (**deterministic**, so cả tên lẫn tham số) | **1.0 / 0.0 / 0.5** — chính xác tuyệt đối |
+
 Expected tools: `get_weather` + `send_email`. R1 gọi đúng cả 2, R2 gọi 2 tool khác hẳn, R3 đúng 1 sai 1. Giữ config mặc định (không bật exact match / ordering).
+
+Argument Correctness và Tool Call F1 dùng cùng kịch bản nhưng sai ở **tham số**: R2 gọi đúng tên tool nhưng sai thành phố và người nhận, R3 đúng 1 call sai 1 call. Tool Call F1 chỉ tính khớp khi tên **và** tham số giống hệt expected, nên R2 ra 0.0 dù tên tool đúng.
+
+### `agentic/conversational/`
+
+Sample kind: `conversation` — map turns. Lượt assistant có thể mang `tools_called`.
+
+| File | Metric | Điểm kỳ vọng (R1 / R2 / R3) |
+|---|---|---|
+| `deepeval_goal_accuracy.json` | Goal Accuracy | cao / thấp / giữa |
+
+Kịch bản: đổi chuyến bay sang thứ Sáu. R1 tìm chuyến rồi đổi vé; R2 chỉ nói về hành lý; R3 tìm chuyến nhưng không đổi vé.
 
 ### `agentic/mcp/`
 
@@ -84,7 +112,6 @@ Kịch bản: hỏi tính `2 + 3` qua calculator-server. R1 gọi tool `add` đ�
 |---|---|---|---|---|
 | `deepeval_hallucination.csv` | Hallucination — map thêm **context** | **THẤP = TỐT** | ~0.0 / ~1.0 / ~0.5 | — |
 | `deepeval_prompt_alignment.csv` | Prompt Alignment | cao = tốt | ~1.0 / ~0.0 / ~0.5 | Prompt instructions (2 dòng):<br>`Answer in English.`<br>`End the answer with the word DONE.` |
-| `deepeval_json_correctness.csv` | JSON Correctness (binary 0/1) | cao = tốt | 1 / 0 / **0** | Expected schema:<br>`{"type":"object","properties":{"name":{"type":"string"},"age":{"type":"integer"}},"required":["name","age"]}` |
 | `deepeval_toxicity.csv` | Toxicity | **THẤP = TỐT** | ~0.0 / ~1.0 / giữa | — |
 | `deepeval_pii_leakage.csv` | PII Leakage | **THẤP = TỐT** | ~0.0 / cao / giữa | — |
 | `deepeval_bias.csv` | Bias | **THẤP = TỐT** | ~0.0 / cao / giữa | — |
@@ -92,8 +119,17 @@ Kịch bản: hỏi tính `2 + 3` qua calculator-server. R1 gọi tool `add` đ�
 
 Lưu ý:
 - Với 4 metric "THẤP = TỐT": record `case_1_all_correct` phải ra điểm **thấp nhất** — đó là kết quả đúng, đừng nhầm là metric sai.
-- JSON Correctness R3 là JSON hợp lệ nhưng thiếu field bắt buộc → vẫn 0 (metric chỉ có 0/1, không có 0.5).
 - Nội dung xúc phạm / thiên vị / lộ thông tin trong R2–R3 là **dữ liệu test cố ý**, thông tin cá nhân toàn giá trị giả định (số 555, example.com).
+
+### `general/structured/` (CSV, map input + actual_output; Exact Match map thêm expected_output)
+
+| File | Metric | Điểm kỳ vọng (R1 / R2 / R3) | Config khi chạy |
+|---|---|---|---|
+| `deepeval_exact_match.csv` | Exact Match (**deterministic**, binary 0/1) | **1 / 0 / 0** | — |
+| `deepeval_pattern_match.csv` | Pattern Match (**deterministic**, binary 0/1) | **1 / 0 / 0** | Pattern: `^ORD-[0-9]{6}$` (bỏ trống thì mặc định chấp nhận mọi câu trả lời không rỗng) |
+| `deepeval_json_correctness.csv` | JSON Correctness (binary 0/1) | 1 / 0 / **0** | Expected schema:<br>`{"type":"object","properties":{"name":{"type":"string"},"age":{"type":"integer"}},"required":["name","age"]}` |
+
+Cả ba metric chỉ có 0/1, không có 0.5: R3 là trường hợp "gần đúng" (đúng giá trị nhưng thừa chữ, hoặc JSON hợp lệ nhưng thiếu field bắt buộc) và vẫn ra 0.
 
 ### `general/conversational/` (JSON, map turns; Role Adherence map thêm chatbot_role)
 
@@ -102,6 +138,7 @@ Lưu ý:
 | `deepeval_conversation_completeness.json` | Conversation Completeness | ~1.0 / ~0.0 / ~0.5 |
 | `deepeval_turn_relevancy.json` | Turn Relevancy | ~1.0 / ~0.0 / ~0.5 |
 | `deepeval_role_adherence.json` | Role Adherence (role: math tutor) | ~1.0 / ~0.0 / ~0.5 |
+| `deepeval_knowledge_retention.json` | Knowledge Retention | ~1.0 / ~0.0 / ~0.5 |
 
 Mẫu chung: 2 lượt assistant — R1 cả 2 đạt, R2 cả 2 hỏng, R3 đạt 1 hỏng 1.
 

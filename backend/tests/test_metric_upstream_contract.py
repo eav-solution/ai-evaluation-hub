@@ -11,6 +11,11 @@ def test_metric_dependencies_are_pinned_to_supported_versions():
     assert "deepeval==4.1.0" in requirements
     assert version("ragas") == "0.4.3"
     assert version("deepeval") == "4.1.0"
+    # deepeval 4.1.0 calls sentry_sdk.init(profiles_sample_rate=...) at import,
+    # an option sentry-sdk 3 removed: unpinned, a fresh image breaks every
+    # DeepEval metric with "Unknown option 'profiles_sample_rate'".
+    assert "sentry-sdk==2.65.0" in requirements
+    assert version("sentry-sdk") == "2.65.0"
 
 
 def test_curated_upstream_metric_classes_are_importable():
@@ -23,6 +28,8 @@ def test_curated_upstream_metric_classes_are_importable():
         "ContextRelevance",
         "ContextPrecisionWithReference",
         "ContextRecall",
+        "FactualCorrectness",
+        "ToolCallF1",
     }
     deepeval_names = {
         "AnswerRelevancyMetric",
@@ -45,6 +52,13 @@ def test_curated_upstream_metric_classes_are_importable():
         "RoleAdherenceMetric",
         "ImageCoherenceMetric",
         "ImageHelpfulnessMetric",
+        "ExactMatchMetric",
+        "ArgumentCorrectnessMetric",
+        "StepEfficiencyMetric",
+        "TurnFaithfulnessMetric",
+        "TurnContextualRelevancyMetric",
+        "KnowledgeRetentionMetric",
+        "GoalAccuracyMetric",
     }
     assert all(getattr(ragas_metrics, name, None) for name in ragas_names)
     assert all(getattr(deepeval_metrics, name, None) for name in deepeval_names)

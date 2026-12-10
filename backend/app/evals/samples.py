@@ -48,6 +48,17 @@ class ConversationTurn(StrictModel):
     role: Literal["system", "user", "assistant", "tool"]
     content: str
     metadata: dict[str, Any] = Field(default_factory=dict)
+    # What was retrieved for, and which tools were called in, this assistant turn.
+    retrieval_context: list[str] | None = None
+    tools_called: list[ToolCall] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def turn_data_belongs_to_assistant(self):
+        if self.role != "assistant" and (self.retrieval_context or self.tools_called):
+            raise ValueError(
+                "Only assistant turns may carry retrieval_context or tools_called"
+            )
+        return self
 
 
 class MCPEvent(StrictModel):

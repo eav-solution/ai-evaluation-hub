@@ -1,0 +1,4 @@
+case,input,actual_output,note
+case_1_all_correct,Reply with only the order ID for the customer's latest order.,ORD-204518,Matches ^ORD-[0-9]{6}$ -> score 1
+case_2_all_wrong,Reply with only the order ID for the customer's latest order.,I could not find an order.,No ID at all -> score 0
+case_3_half,Reply with only the order ID for the customer's latest order.,Your order ID is ORD-204518.,Contains the ID but the whole answer must match. Metric is binary -> still score 0

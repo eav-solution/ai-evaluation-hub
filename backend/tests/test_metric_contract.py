@@ -31,6 +31,18 @@ PHASE_5_KEYS = PHASE_4_KEYS | {
     "deepeval.image_coherence",
     "deepeval.image_helpfulness",
 }
+PHASE_6_KEYS = PHASE_5_KEYS | {
+    "ragas.factual_correctness",
+    "deepeval.exact_match",
+    "deepeval.pattern_match",
+    "deepeval.argument_correctness",
+    "ragas.tool_call_f1",
+    "deepeval.step_efficiency",
+    "deepeval.turn_faithfulness",
+    "deepeval.turn_contextual_relevancy",
+    "deepeval.knowledge_retention",
+    "deepeval.goal_accuracy",
+}
 
 
 def test_adapter_exposes_generated_config_and_dynamic_resources():
@@ -91,7 +103,7 @@ def test_current_metric_capability_metadata_matches_the_approved_catalog():
         "deepeval.contextual_relevancy": ("rag", "retrieval"),
         "deepeval.hallucination": ("general", "text_safety"),
         "deepeval.prompt_alignment": ("general", "text_safety"),
-        "deepeval.json_correctness": ("general", "text_safety"),
+        "deepeval.json_correctness": ("general", "structured"),
         "deepeval.toxicity": ("general", "text_safety"),
         "deepeval.pii_leakage": ("general", "text_safety"),
         "deepeval.bias": ("general", "text_safety"),
@@ -106,12 +118,22 @@ def test_current_metric_capability_metadata_matches_the_approved_catalog():
         "deepeval.mcp_use": ("agentic", "mcp"),
         "deepeval.image_coherence": ("general", "multimodal"),
         "deepeval.image_helpfulness": ("general", "multimodal"),
+        "ragas.factual_correctness": ("rag", "generation"),
+        "deepeval.exact_match": ("general", "structured"),
+        "deepeval.pattern_match": ("general", "structured"),
+        "deepeval.argument_correctness": ("agentic", "tools"),
+        "ragas.tool_call_f1": ("agentic", "tools"),
+        "deepeval.step_efficiency": ("agentic", "trace"),
+        "deepeval.turn_faithfulness": ("rag", "conversational"),
+        "deepeval.turn_contextual_relevancy": ("rag", "conversational"),
+        "deepeval.knowledge_retention": ("general", "conversational"),
+        "deepeval.goal_accuracy": ("agentic", "conversational"),
     }
 
     assert {
         key: (adapter.category, adapter.family) for key, adapter in METRICS.items()
     } == expected
-    assert set(METRICS) == PHASE_5_KEYS
+    assert set(METRICS) == PHASE_6_KEYS
 
 
 def test_catalog_exposes_dynamic_requirements_and_legacy_aliases():
@@ -129,7 +151,7 @@ def test_catalog_exposes_dynamic_requirements_and_legacy_aliases():
 def test_agentic_adapters_publish_sample_requirements_and_resources():
     from app.evals.registry import METRICS
 
-    assert len(METRICS) == len(PHASE_5_KEYS)
+    assert len(METRICS) == len(PHASE_6_KEYS)
     assert METRICS["deepeval.task_completion"].requires == frozenset(
         {"agent_trace"}
     )
@@ -231,3 +253,41 @@ def test_multimodal_adapter_metadata():
             "strict_mode": False,
             "max_context_size": None,
         }
+
+
+def test_reference_and_tool_metrics_declare_requirements_and_resources():
+    from app.evals.registry import METRICS
+
+    for key in ("deepeval.exact_match", "deepeval.pattern_match", "ragas.tool_call_f1"):
+        assert METRICS[key].resources({}) == frozenset()
+    for key in ("ragas.factual_correctness", "deepeval.argument_correctness"):
+        assert METRICS[key].resources({}) == frozenset({"judge"})
+
+    assert METRICS["ragas.factual_correctness"].requires == frozenset({"expected_output"})
+    assert METRICS["deepeval.exact_match"].requires == frozenset({"expected_output"})
+    assert METRICS["deepeval.pattern_match"].requires == frozenset()
+    assert METRICS["ragas.tool_call_f1"].requires == frozenset(
+        {"tools_called", "expected_tools"}
+    )
+    assert METRICS["deepeval.argument_correctness"].requires == frozenset({"tools_called"})
+    assert METRICS["deepeval.step_efficiency"].requires == frozenset({"agent_trace"})
+    kinds = {key: METRICS[key].sample_kind for key in PHASE_6_KEYS - PHASE_5_KEYS}
+    assert kinds == {
+        "ragas.factual_correctness": "single_turn",
+        "deepeval.exact_match": "single_turn",
+        "deepeval.pattern_match": "single_turn",
+        "deepeval.argument_correctness": "agent_trace",
+        "ragas.tool_call_f1": "agent_trace",
+        "deepeval.step_efficiency": "agent_trace",
+        "deepeval.turn_faithfulness": "conversation",
+        "deepeval.turn_contextual_relevancy": "conversation",
+        "deepeval.knowledge_retention": "conversation",
+        "deepeval.goal_accuracy": "conversation",
+    }
+    for key in (
+        "deepeval.turn_faithfulness",
+        "deepeval.turn_contextual_relevancy",
+        "deepeval.knowledge_retention",
+        "deepeval.goal_accuracy",
+    ):
+        assert METRICS[key].requires == frozenset({"turns"})

@@ -31,7 +31,16 @@ _STRUCTURED_RESPONSE_FIELDS = {
 def render_template(template, row: EvalRow):
     if isinstance(row, ConversationSample):
         values = {
-            "{{turns}}": [turn.model_dump(mode="json") for turn in row.turns],
+            # Per-turn data appears only where a turn carries it, so endpoints
+            # written for the plain {role, content, metadata} shape keep working.
+            "{{turns}}": [
+                {
+                    key: value
+                    for key, value in turn.model_dump(mode="json").items()
+                    if key not in ("retrieval_context", "tools_called") or value
+                }
+                for turn in row.turns
+            ],
             "{{chatbot_role}}": row.chatbot_role or "",
             "{{input}}": conversation_input_preview(row),
             "{{actual_output}}": conversation_actual_preview(row),

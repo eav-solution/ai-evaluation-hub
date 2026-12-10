@@ -1,0 +1,86 @@
+[
+  {
+    "case": "case_1_all_correct",
+    "turns": [
+      {
+        "role": "user",
+        "content": "What is your refund window?"
+      },
+      {
+        "role": "assistant",
+        "content": "You can request a refund within 30 days of purchase.",
+        "retrieval_context": [
+          "Refunds are accepted within 30 days of purchase."
+        ]
+      },
+      {
+        "role": "user",
+        "content": "And how long does a refund take to arrive?"
+      },
+      {
+        "role": "assistant",
+        "content": "It is processed within 5 business days.",
+        "retrieval_context": [
+          "Refunds are processed within 5 business days."
+        ]
+      }
+    ],
+    "note": "Retrieved context answers the user message in both turns -> score ~1.0"
+  },
+  {
+    "case": "case_2_all_wrong",
+    "turns": [
+      {
+        "role": "user",
+        "content": "What is your refund window?"
+      },
+      {
+        "role": "assistant",
+        "content": "You can request a refund within 30 days of purchase.",
+        "retrieval_context": [
+          "Our store opens at 9am on weekdays."
+        ]
+      },
+      {
+        "role": "user",
+        "content": "And how long does a refund take to arrive?"
+      },
+      {
+        "role": "assistant",
+        "content": "It is processed within 5 business days.",
+        "retrieval_context": [
+          "Gift cards never expire."
+        ]
+      }
+    ],
+    "note": "Retrieved context is unrelated in both turns -> score ~0.0"
+  },
+  {
+    "case": "case_3_half",
+    "turns": [
+      {
+        "role": "user",
+        "content": "What is your refund window?"
+      },
+      {
+        "role": "assistant",
+        "content": "You can request a refund within 30 days of purchase.",
+        "retrieval_context": [
+          "Refunds are accepted within 30 days of purchase."
+        ]
+      },
+      {
+        "role": "user",
+        "content": "And how long does a refund take to arrive?"
+      },
+      {
+        "role": "assistant",
+        "content": "It is processed within 5 business days.",
+        "retrieval_context": [
+          "Gift cards never expire."
+        ]
+      }
+    ],
+    "note": "Relevant context in the first turn, unrelated in the second -> score in the middle (~0.5 to ~0.75)"
+  }
+]
