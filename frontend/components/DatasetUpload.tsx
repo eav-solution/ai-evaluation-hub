@@ -280,10 +280,15 @@ export function DatasetUpload({
         const mapping = autoMapColumns(columns);
         let saved = created;
         if (Object.keys(mapping).length > 0) {
-          saved = await api<Dataset>(
-            `/api/workspaces/${workspaceId}/datasets/${created.id}/schema-map`,
-            {method: "PATCH", body: JSON.stringify({schema_map: mapping})},
-          );
+          // The schema-map response carries no preview; keep the upload's so
+          // the column mapper still has columns to offer.
+          saved = {
+            ...(await api<Dataset>(
+              `/api/workspaces/${workspaceId}/datasets/${created.id}/schema-map`,
+              {method: "PATCH", body: JSON.stringify({schema_map: mapping})},
+            )),
+            preview: created.preview,
+          };
         }
         patchRow(row.id, {
           status: "uploaded",
@@ -426,7 +431,7 @@ export function DatasetUpload({
                   {method: "PATCH", body: JSON.stringify({schema_map})},
                 );
                 patchRow(row.id, {
-                  dataset: saved,
+                  dataset: {...saved, preview: row.dataset!.preview},
                   mappedCount: Object.keys(saved.schema_map).length,
                   needsMapping: !saved.schema_map.input && !saved.schema_map.turns,
                 });

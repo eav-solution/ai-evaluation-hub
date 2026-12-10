@@ -918,7 +918,7 @@ def test_deepeval_turns_carry_context_and_tools():
         },
     ]})
 
-    user, assistant = _deepeval_turns(sample)
+    user, assistant = _deepeval_turns(sample, with_tools=True)
 
     assert user.retrieval_context is None and not user.tools_called
     assert assistant.retrieval_context == ["Refunds within 30 days."]
@@ -1385,3 +1385,78 @@ def test_tool_call_f1_matches_a_name_only_expected_tool_by_name():
         expected=({"name": "get_weather"},),
     )
     assert score_metric("tool_call_f1", wrong_tool, None, {}).score == 0.0
+
+
+def test_only_goal_accuracy_receives_per_turn_tool_calls(monkeypatch):
+    """DeepEval's verbose logging json-dumps turns and cannot serialize tool
+    calls, so every metric that does not read them must not get them."""
+    from app.evals import deepeval
+    from app.evals.samples import ConversationSample
+
+    captured = {}
+
+    class Metric:
+        reason = None
+
+        def measure(self, test_case, **kwargs):
+            captured["tools"] = [turn.tools_called for turn in test_case.turns]
+            return 1.0
+
+        def is_successful(self):
+            return True
+
+    monkeypatch.setattr(deepeval, "_make_metric", lambda *args: Metric())
+    sample = ConversationSample.model_validate({"turns": [
+        {"role": "user", "content": "Refund window?"},
+        {
+            "role": "assistant",
+            "content": "30 days.",
+            "retrieval_context": ["Refunds within 30 days."],
+            "tools_called": [{"name": "search_kb", "arguments": {"q": "refund"}}],
+        },
+    ]})
+
+    for name in ("knowledge_retention", "turn_faithfulness", "turn_relevancy"):
+        deepeval.score_metric(name, sample, _judge(), {})
+        assert captured["tools"] == [None, None], name
+
+    deepeval.score_metric("goal_accuracy", sample, _judge(), {})
+    assert captured["tools"][1][0].name == "search_kb"
+
+
+def test_knowledge_retention_scores_turns_that_called_tools(monkeypatch):
+    from deepeval.metrics.knowledge_retention.schema import Knowledge, KnowledgeRetentionVerdict
+    from deepeval.models.base_model import DeepEvalBaseLLM
+
+    from app.evals import deepeval
+    from app.evals.samples import ConversationSample
+
+    class FakeJudge(DeepEvalBaseLLM):
+        def load_model(self):
+            return self
+
+        def generate(self, prompt, schema=None):
+            if schema is Knowledge:
+                return Knowledge(data={})
+            if schema is KnowledgeRetentionVerdict:
+                return KnowledgeRetentionVerdict(verdict="no")
+            return schema(reason="kept")
+
+        async def a_generate(self, prompt, schema=None):
+            return self.generate(prompt, schema)
+
+        def get_model_name(self):
+            return "fake"
+
+    monkeypatch.setattr(deepeval, "deepeval_llm", lambda judge: FakeJudge())
+    sample = ConversationSample.model_validate({"turns": [
+        {"role": "user", "content": "My order is 20451."},
+        {
+            "role": "assistant",
+            "content": "Order 20451 has shipped.",
+            "tools_called": [{"name": "lookup_order", "arguments": {"id": "20451"}}],
+        },
+    ]})
+
+    result = deepeval.score_metric("knowledge_retention", sample, _judge(), {})
+    assert result.score == 1.0
