@@ -11,6 +11,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.endpoints import safe_transport
 from app.models import ProviderConnection
 from app.security import decrypt_secret
 
@@ -81,6 +82,11 @@ def discover_models(
     url = normalize_base_url(base_url) + "/models"
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     max_bytes = settings.provider_discovery_max_bytes
+    if _transport is None:
+        try:
+            _transport = safe_transport(url)
+        except ValueError as exc:
+            raise DiscoveryUnreachable(str(exc)) from exc
     client = httpx.Client(
         timeout=settings.provider_discovery_timeout_seconds,
         follow_redirects=False,
@@ -152,24 +158,23 @@ def openai_client_args(
     """Build constructor kwargs for the OpenAI/AsyncOpenAI SDK.
 
     Native connections just pass their key. Custom (`openai_compatible`)
-    connections set `base_url`; when keyless they pass a placeholder key (the
-    SDK demands one) plus an httpx client that removes the `Authorization`
-    header the SDK would otherwise send.
+    connections set `base_url` and an httpx client pinned to the address
+    their host was checked against (private addresses need
+    ALLOW_PRIVATE_ENDPOINTS). Keyless ones pass a placeholder key (the SDK
+    demands one) and drop the `Authorization` header the SDK would send.
     """
     if connection_type != "openai_compatible":
         return {"api_key": api_key}
-    args: dict = {"base_url": base_url}
-    if api_key:
-        args["api_key"] = api_key
-    else:
-        args["api_key"] = "not-needed"
-        hooks = {"request": [_strip_authorization]}
-        args["http_client"] = (
-            httpx.AsyncClient(event_hooks=hooks)
-            if async_
-            else httpx.Client(event_hooks=hooks)
-        )
-    return args
+    client_args: dict = {"transport": safe_transport(base_url or "", async_=async_)}
+    if not api_key:
+        client_args["event_hooks"] = {"request": [_strip_authorization]}
+    return {
+        "base_url": base_url,
+        "api_key": api_key or "not-needed",
+        "http_client": (
+            httpx.AsyncClient(**client_args) if async_ else httpx.Client(**client_args)
+        ),
+    }
 
 
 def resolve_connection(
@@ -204,6 +209,14 @@ def resolve_connection(
             raise ConnectionResolutionError(
                 f"No {provider} provider connection is configured"
             )
+
+    # Work queued for one destination never runs against another. Snapshots
+    # written before the URL was recorded carry no "base_url" key.
+    if "base_url" in snapshot and snapshot["base_url"] != row.base_url:
+        raise ConnectionResolutionError(
+            "The provider connection's base URL changed after this work was "
+            "queued; start it again"
+        )
 
     return RuntimeConnection(
         id=row.id,

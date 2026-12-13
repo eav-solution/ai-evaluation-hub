@@ -203,6 +203,37 @@ def test_patch_custom_base_url_rediscovers(client, auth_headers, fake_discovery)
     assert fake_discovery[-1]["base_url"] == "http://new/v1"
 
 
+def test_patch_base_url_never_carries_the_stored_key(client, auth_headers, fake_discovery):
+    ws = _ws(client, auth_headers)
+    conn = client.post(
+        f"/api/workspaces/{ws}/provider-connections",
+        json={
+            "connection_type": "openai_compatible",
+            "name": "C",
+            "base_url": "http://old/v1",
+            "api_key": "sk-old-secret",
+        },
+        headers=auth_headers,
+    ).json()
+    fake_discovery.clear()
+    url = f"/api/workspaces/{ws}/provider-connections/{conn['id']}"
+
+    refused = client.patch(url, json={"base_url": "http://new/v1"}, headers=auth_headers)
+    assert refused.status_code == 422
+    assert fake_discovery == []
+
+    replaced = client.patch(
+        url, json={"base_url": "http://new/v1", "api_key": "sk-new"}, headers=auth_headers
+    )
+    assert replaced.status_code == 200
+    assert fake_discovery[-1] == {"base_url": "http://new/v1", "api_key": "sk-new"}
+    cleared = client.patch(
+        url, json={"base_url": "http://other/v1", "clear_api_key": True}, headers=auth_headers
+    )
+    assert cleared.status_code == 200
+    assert fake_discovery[-1] == {"base_url": "http://other/v1", "api_key": None}
+
+
 def test_models_endpoint(client, auth_headers, fake_discovery):
     ws = _ws(client, auth_headers)
     conn = client.post(

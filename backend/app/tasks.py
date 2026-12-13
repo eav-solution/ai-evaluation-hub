@@ -221,7 +221,16 @@ def _resolve_run_judge(db, run: Run) -> JudgeConfig | None:
     embedding_connection_id = run.judge_config.get("embedding_connection_id")
     embedding_runtime = (
         resolve_connection(
-            db, run.workspace_id, {"connection_id": embedding_connection_id}
+            db,
+            run.workspace_id,
+            {
+                "connection_id": embedding_connection_id,
+                **(
+                    {"base_url": run.judge_config["embedding_base_url"]}
+                    if "embedding_base_url" in run.judge_config
+                    else {}
+                ),
+            },
         )
         if embedding_connection_id
         else runtime

@@ -315,7 +315,11 @@ def create_run(
             "connection_id": connection.id,
             "connection_name": connection.name,
             "connection_type": connection.connection_type,
+            "base_url": connection.base_url,
             "model": body.judge.model,
+            "embedding_base_url": (
+                embedding_connection.base_url if embedding_connection else None
+            ),
             "embedding_connection_id": (
                 embedding_connection.id if embedding_connection else None
             ),

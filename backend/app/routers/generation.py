@@ -163,6 +163,7 @@ def create_job(
             "connection_id": connection.id,
             "connection_name": connection.name,
             "connection_type": connection.connection_type,
+            "base_url": connection.base_url,
             "model": body.generator.model,
         },
         options=body.options.model_dump(),

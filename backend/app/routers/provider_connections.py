@@ -215,6 +215,17 @@ def update_connection(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    # A stored key never follows the connection to a new destination.
+    if (
+        new_base_url != row.base_url
+        and row.encrypted_key
+        and not (body.api_key or body.clear_api_key)
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Changing the base URL needs a new API key, or clear the key",
+        )
+
     if body.clear_api_key:
         new_encrypted_key = None
     elif body.api_key:

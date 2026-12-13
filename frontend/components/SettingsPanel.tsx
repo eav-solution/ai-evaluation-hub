@@ -132,7 +132,11 @@ export function SettingsPanel({workspaceId}: {workspaceId: string}) {
             Connection type
             <select
               value={connectionType}
-              onChange={(event) => setConnectionType(event.target.value as ConnectionType)}
+              onChange={(event) => {
+                // A key typed for one provider must not be sent to another.
+                setApiKey("");
+                setConnectionType(event.target.value as ConnectionType);
+              }}
             >
               <option value="openai">OpenAI</option>
               <option value="anthropic">Anthropic</option>

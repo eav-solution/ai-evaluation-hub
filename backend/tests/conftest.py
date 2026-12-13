@@ -6,7 +6,7 @@ os.environ["DATABASE_URL"] = os.environ.get(
     "TEST_DATABASE_URL",
     "postgresql+psycopg://postgres:postgres@localhost:5432/evalhub_test",
 )
-os.environ.setdefault("JWT_SECRET", "test-secret")
+os.environ.setdefault("JWT_SECRET", "test-secret-" + "x" * 52)
 os.environ.setdefault("FERNET_KEY", Fernet.generate_key().decode())
 os.environ.setdefault("CELERY_TASK_ALWAYS_EAGER", "true")
 
@@ -67,3 +67,19 @@ def object_store(monkeypatch):
     monkeypatch.setattr(storage, "get_object", objects.__getitem__)
     monkeypatch.setattr(storage, "delete_object", objects.__delitem__)
     return objects
+
+
+@pytest.fixture
+def public_dns(monkeypatch):
+    """Resolve every host to one public address, for tests using fake hosts."""
+    import socket
+
+    from app import endpoints
+
+    monkeypatch.setattr(
+        endpoints.socket,
+        "getaddrinfo",
+        lambda *args, **kwargs: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))
+        ],
+    )

@@ -251,6 +251,7 @@ def _ingest_sample(
             "connection_id": connection.id,
             "connection_name": connection.name,
             "connection_type": connection.connection_type,
+            "base_url": connection.base_url,
             "model": body.judge.model,
         }
 

@@ -2,6 +2,8 @@ from types import SimpleNamespace
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("public_dns")
+
 
 class _FakeMessage:
     def __init__(self, content):
@@ -108,12 +110,42 @@ def test_openai_client_args_keyless_strips_auth():
     assert "authorization" not in request.headers
 
 
-def test_openai_client_args_keyed_no_custom_http_client():
+@pytest.mark.parametrize("async_", [False, True])
+def test_custom_provider_clients_are_pinned_to_the_checked_address(monkeypatch, async_):
+    import socket
+
+    from app import endpoints
     from app.connections import openai_client_args
 
-    args = openai_client_args("openai_compatible", "http://h/v1", "sk-real", async_=False)
+    args = openai_client_args("openai_compatible", "http://h/v1", "sk-real", async_=async_)
     assert args["api_key"] == "sk-real"
-    assert "http_client" not in args
+    pool = args["http_client"]._transport._pool
+    assert pool._network_backend._ip_address == "93.184.216.34"
+
+    monkeypatch.setattr(endpoints.settings, "allow_private_endpoints", False)
+    monkeypatch.setattr(
+        endpoints.socket,
+        "getaddrinfo",
+        lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", 80))],
+    )
+    with pytest.raises(ValueError, match="private"):
+        openai_client_args("openai_compatible", "http://h/v1", "sk-real", async_=async_)
+
+
+def test_discovery_refuses_a_private_provider_address(monkeypatch):
+    import socket
+
+    from app import endpoints
+    from app.connections import DiscoveryUnreachable, discover_models
+
+    monkeypatch.setattr(endpoints.settings, "allow_private_endpoints", False)
+    monkeypatch.setattr(
+        endpoints.socket,
+        "getaddrinfo",
+        lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 80))],
+    )
+    with pytest.raises(DiscoveryUnreachable, match="private"):
+        discover_models("http://h/v1", "sk-real")
 
 
 def test_openai_client_args_native_has_no_base_url():

@@ -1,5 +1,7 @@
 import pytest
 
+pytestmark = pytest.mark.usefixtures("public_dns")
+
 
 def test_distribute_evenly_spreads_remainder_to_earliest():
     from app.generation import distribute_evenly
