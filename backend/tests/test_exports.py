@@ -279,13 +279,105 @@ def test_export_download_routes(client, auth_headers, db):
     assert csv_response.headers["content-type"].startswith("text/csv")
     assert json_response.status_code == 200
     assert json_response.json()["run"]["id"] == run.id
-    result_response = client.get(f"{base}/results", headers=auth_headers)
-    assert result_response.status_code == 200
-    assert result_response.json()[0]["details"]["sample"]["agent_trace"][0][
-        "name"
-    ] == "search"
-    assert result_response.json()[0]["usage"]["input_tokens"] == 12
-    assert result_response.json()[0]["estimated_cost"] == 0.0012
+    page = client.get(f"{base}/results", headers=auth_headers).json()
+    row = page["results"][0]
+    assert "details" not in row and row["has_details"] is True
+    assert row["usage"]["input_tokens"] == 12
+    assert row["estimated_cost"] == 0.0012
+    detail = client.get(f"{base}/results/{row['id']}", headers=auth_headers).json()
+    assert detail["details"]["sample"]["agent_trace"][0]["name"] == "search"
+
+
+def test_streamed_exports_match_the_serializers(client, auth_headers, db):
+    import json
+
+    from app.reports import build_payload, render_csv
+
+    workspace, run, summaries, results = _completed_run(db)
+    db.expire_all()  # compare against JSONB as stored, not as written
+    base = f"/api/workspaces/{workspace.id}/runs/{run.id}"
+
+    csv_response = client.get(f"{base}/results.csv", headers=auth_headers)
+    json_response = client.get(f"{base}/results.json", headers=auth_headers)
+
+    assert csv_response.text == render_csv(run, results)
+    assert json_response.json() == json.loads(
+        json.dumps(build_payload(run, summaries, results))
+    )
+
+
+def _add_rows(db, run, scores):
+    from app.models import RunResult
+
+    for index, score in enumerate(scores, start=1):
+        db.add(
+            RunResult(
+                workspace_id=run.workspace_id,
+                run_id=run.id,
+                row_index=index,
+                input=f"row {index}",
+                scores={
+                    "deepeval.bias": {
+                        "score": score,
+                        "reason": None,
+                        "passed": None if score is None else score <= 0.5,
+                        "error": None,
+                    }
+                },
+                details={} if index == 1 else None,
+            )
+        )
+    db.commit()
+
+
+def test_results_are_paginated_without_heavy_details(client, auth_headers, db):
+    workspace, run, _summaries, _results = _completed_run(db)
+    _add_rows(db, run, [0.1, 0.3, 0.95, None])
+    base = f"/api/workspaces/{workspace.id}/runs/{run.id}/results"
+
+    page = client.get(f"{base}?limit=2&offset=1", headers=auth_headers).json()
+
+    assert page["total"] == 5 and page["limit"] == 2 and page["offset"] == 1
+    assert [row["row_index"] for row in page["results"]] == [1, 2]
+    # An empty details object has nothing to drill into.
+    assert [row["has_details"] for row in page["results"]] == [False, False]
+    # Scores 0.8, 0.1, 0.3, 0.95 land in buckets 4, 0, 1, 4; the null is skipped.
+    assert page["score_buckets"] == [1, 1, 0, 0, 2]
+    assert client.get(f"{base}?limit=501", headers=auth_headers).status_code == 422
+
+
+def test_results_filter_failures_and_sort_by_metric_direction(
+    client, auth_headers, db
+):
+    from app.evals.registry import METRICS
+
+    workspace, run, _summaries, _results = _completed_run(db)
+    _add_rows(db, run, [0.1, 0.9, None])
+    base = f"/api/workspaces/{workspace.id}/runs/{run.id}/results"
+    assert METRICS["deepeval.bias"].info["score_direction"] == "lower_is_better"
+
+    failures = client.get(f"{base}?failures_only=true", headers=auth_headers).json()
+    ordered = client.get(f"{base}?sort=deepeval.bias", headers=auth_headers).json()
+
+    assert failures["total"] == 1
+    assert [row["input"] for row in failures["results"]] == ["row 2"]
+    # Lower is better: best first, unscored last.
+    assert [row["row_index"] for row in ordered["results"]] == [1, 0, 2, 3]
+
+
+def test_result_detail_is_tenant_scoped(client, auth_headers, db):
+    workspace, run, _summaries, results = _completed_run(db)
+    token = client.post(
+        "/api/auth/register",
+        json={"email": "detail-intruder@example.com", "password": "password123"},
+    ).json()["access_token"]
+
+    response = client.get(
+        f"/api/workspaces/{workspace.id}/runs/{run.id}/results/{results[0].id}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 404
 
 
 def test_exports_are_tenant_scoped(client, auth_headers, db):
@@ -301,3 +393,19 @@ def test_exports_are_tenant_scoped(client, auth_headers, db):
     )
 
     assert response.status_code == 404
+
+
+def test_csv_exports_neutralise_formulas(client, auth_headers, db):
+    from app.reports import csv_safe, render_csv
+
+    for formula in ('=HYPERLINK("x")', "+1", "-5", "@SUM(A1)", "\tx", "\rx"):
+        assert csv_safe(formula) == "'" + formula
+    assert csv_safe("hello") == "hello"
+    assert csv_safe(-5) == -5
+    assert csv_safe(None) is None
+
+    _workspace, run, _summaries, results = _completed_run(db)
+    results[0].input = "=cmd|' /C calc'!A0"
+    rows = list(csv.DictReader(io.StringIO(render_csv(run, results))))
+    assert rows[0]["input"] == "'=cmd|' /C calc'!A0"
+    assert rows[0]["estimated_cost"] == "0.0012"

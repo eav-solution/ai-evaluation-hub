@@ -157,6 +157,21 @@ def test_ingestion_rejects_changed_request_for_same_key(
     assert conflict.status_code == 409
 
 
+def test_ingestion_rejects_same_key_and_body_on_another_route(
+    client, auth_headers, object_store, monkeypatch
+):
+    monkeypatch.setattr("app.tasks.dispatch_outbox_event", lambda event_id: True)
+    headers = {**auth_headers, "Idempotency-Key": "trace-other-route"}
+    first = client.post(_url(client, auth_headers), json=_body(), headers=headers)
+
+    replay = client.post(
+        _conversation_url(client, auth_headers), json=_body(), headers=headers
+    )
+
+    assert first.status_code == 202
+    assert replay.status_code == 409
+
+
 def test_ingestion_requires_idempotency_key_and_valid_trace(
     client, auth_headers, object_store
 ):

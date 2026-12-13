@@ -148,6 +148,11 @@ def _strip_authorization(request: "httpx.Request") -> None:
         del request.headers["authorization"]
 
 
+async def _strip_authorization_async(request: "httpx.Request") -> None:
+    # httpx.AsyncClient awaits its event hooks.
+    _strip_authorization(request)
+
+
 def openai_client_args(
     connection_type: str,
     base_url: str | None,
@@ -167,7 +172,9 @@ def openai_client_args(
         return {"api_key": api_key}
     client_args: dict = {"transport": safe_transport(base_url or "", async_=async_)}
     if not api_key:
-        client_args["event_hooks"] = {"request": [_strip_authorization]}
+        client_args["event_hooks"] = {
+            "request": [_strip_authorization_async if async_ else _strip_authorization]
+        }
     return {
         "base_url": base_url,
         "api_key": api_key or "not-needed",

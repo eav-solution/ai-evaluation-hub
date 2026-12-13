@@ -3,9 +3,11 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, ValidationError, model_validator
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, func, literal, or_, text
+from sqlalchemy.dialects.postgresql import JSONPATH
+from sqlalchemy.orm import Session, defer
 
 from app.connections import DiscoveryError, discover_models
 from app.deps import get_db, get_workspace
@@ -85,8 +87,9 @@ class MetricIn(BaseModel):
 
 
 class JudgeIn(BaseModel):
-    connection_id: str = Field(min_length=1)
-    model: str = Field(min_length=1, max_length=255)
+    # Optional together: an embedding-only selection sends no judge connection.
+    connection_id: str | None = Field(default=None, min_length=1)
+    model: str | None = Field(default=None, min_length=1, max_length=255)
     embedding_connection_id: str | None = Field(default=None)
     embedding_model: str | None = Field(default=None, max_length=255)
 
@@ -243,7 +246,15 @@ def create_run(
             detail="Multimodal runs support static datasets and ingestion",
         )
 
-    if sample_kind != "conversation":
+    if sample_kind == "conversation":
+        # The conversation sent to an endpoint comes from the dataset; the
+        # response may return turns but cannot be the only source of them.
+        if "turns" not in dataset.schema_map:
+            raise HTTPException(
+                status_code=422,
+                detail="Conversation runs need a turns column mapping",
+            )
+    else:
         if "input" not in dataset.schema_map:
             raise HTTPException(
                 status_code=422,
@@ -260,7 +271,9 @@ def create_run(
         )
 
     needs_judge = "judge" in resource_roles
-    if needs_judge and body.judge is None:
+    if needs_judge and (
+        body.judge is None or not body.judge.connection_id or not body.judge.model
+    ):
         raise HTTPException(
             status_code=422,
             detail="A judge connection is required for the selected metrics",
@@ -281,8 +294,11 @@ def create_run(
     needs_embedding = "embedding" in resource_roles
     embedding_connection = None
     if needs_embedding:
-        assert body.judge is not None
-        if not body.judge.embedding_connection_id or not body.judge.embedding_model:
+        if (
+            body.judge is None
+            or not body.judge.embedding_connection_id
+            or not body.judge.embedding_model
+        ):
             raise HTTPException(
                 status_code=422,
                 detail="An embedding connection and model are required for the selected metrics",
@@ -312,14 +328,20 @@ def create_run(
         }
 
     judge_config: dict[str, Any] = {}
-    if connection is not None:
+    if connection is not None or embedding_connection is not None:
         assert body.judge is not None
         judge_config = {
-            "connection_id": connection.id,
-            "connection_name": connection.name,
-            "connection_type": connection.connection_type,
-            "base_url": connection.base_url,
-            "model": body.judge.model,
+            **(
+                {
+                    "connection_id": connection.id,
+                    "connection_name": connection.name,
+                    "connection_type": connection.connection_type,
+                    "base_url": connection.base_url,
+                    "model": body.judge.model,
+                }
+                if connection is not None
+                else {}
+            ),
             "embedding_base_url": (
                 embedding_connection.base_url if embedding_connection else None
             ),
@@ -406,36 +428,101 @@ def get_run(
     return _run_out(row, summaries)
 
 
+def _result_out(item: RunResult) -> dict:
+    return {
+        "id": item.id,
+        "row_index": item.row_index,
+        "input": item.input,
+        "expected": item.expected,
+        "actual": item.actual,
+        "contexts": item.contexts,
+        "scores": item.scores,
+        "error": item.error,
+        "latency_ms": item.latency_ms,
+        "usage": item.usage,
+        "estimated_cost": item.estimated_cost,
+        "in_progress": item.in_progress,
+    }
+
+
+# A row fails when it errored or any metric errored or fell below its threshold.
+_ROW_FAILED = text(
+    "jsonb_path_exists(run_results.scores, '$.* ? (@.error != null || @.passed == false)')"
+)
+# Score histogram over every scored metric of the run: five 0.2-wide buckets.
+_SCORE_BUCKETS = text(
+    """
+    SELECT GREATEST(LEAST(FLOOR((s.value->>'score')::float * 5), 4), 0)::int, COUNT(*)
+    FROM run_results r, jsonb_each(r.scores) AS s
+    WHERE r.run_id = :run_id AND r.workspace_id = :workspace_id
+      AND jsonb_typeof(s.value->'score') = 'number'
+    GROUP BY 1
+    """
+)
+
+
 @router.get("/{run_id}/results")
 def list_results(
     run_id: str,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    failures_only: bool = False,
+    sort: str | None = None,
     ws: Workspace = Depends(get_workspace),
     db: Session = Depends(get_db),
-) -> list[dict]:
+) -> dict:
+    """One page of rows without their heavy details (trace, conversation)."""
     row = _get_run(run_id, ws.id, db)
-    results = (
-        db.query(RunResult)
-        .filter_by(run_id=row.id, workspace_id=ws.id)
-        .order_by(RunResult.row_index)
-        .all()
+    has_details = and_(
+        func.jsonb_typeof(RunResult.details) == "object",
+        RunResult.details != {},
     )
-    return [
-        {
-            "id": item.id,
-            "row_index": item.row_index,
-            "input": item.input,
-            "expected": item.expected,
-            "actual": item.actual,
-            "contexts": item.contexts,
-            "scores": item.scores,
-            "error": item.error,
-            "latency_ms": item.latency_ms,
-            "details": item.details,
-            "usage": item.usage,
-            "estimated_cost": item.estimated_cost,
-        }
-        for item in results
-    ]
+    query = db.query(RunResult, has_details).filter(
+        RunResult.run_id == row.id, RunResult.workspace_id == ws.id
+    )
+    if failures_only:
+        query = query.filter(or_(RunResult.error.isnot(None), _ROW_FAILED))
+    total = query.count()
+    order = [RunResult.row_index]
+    metric = METRICS.get(sort) if sort else None
+    direction = metric.info.get("score_direction") if metric else None
+    if direction in {"higher_is_better", "lower_is_better"}:
+        score = RunResult.scores[(sort, "score")].as_float()
+        score = score.desc() if direction == "higher_is_better" else score.asc()
+        order.insert(0, score.nulls_last())
+    page = query.options(defer(RunResult.details)).order_by(*order).limit(limit).offset(offset)
+    buckets = [0] * 5
+    for bucket, count in db.execute(
+        _SCORE_BUCKETS, {"run_id": row.id, "workspace_id": ws.id}
+    ):
+        buckets[bucket] = count
+    return {
+        "results": [
+            {**_result_out(item), "has_details": bool(details)} for item, details in page
+        ],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "score_buckets": buckets,
+    }
+
+
+@router.get("/{run_id}/results/{result_id}")
+def get_result(
+    run_id: str,
+    result_id: str,
+    ws: Workspace = Depends(get_workspace),
+    db: Session = Depends(get_db),
+) -> dict:
+    """One row with its details, loaded when the report opens its drill-down."""
+    item = (
+        db.query(RunResult)
+        .filter_by(id=result_id, run_id=run_id, workspace_id=ws.id)
+        .first()
+    )
+    if item is None:
+        raise HTTPException(status_code=404, detail="Result not found")
+    return {**_result_out(item), "details": item.details}
 
 
 @router.delete("/{run_id}", status_code=204)
@@ -512,9 +599,23 @@ def cancel_run(
     ws: Workspace = Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict:
-    row = _get_run(run_id, ws.id, db)
+    from app.tasks import interrupt_in_flight
+
+    # The row lock orders this against the worker's own guarded commits.
+    row = _get_run(run_id, ws.id, db, for_update=True)
     if row.status in {"completed", "failed", "cancelled"}:
         raise HTTPException(status_code=409, detail="Run is already finished")
+    in_flight = db.query(RunResult).filter(
+        RunResult.run_id == row.id,
+        or_(
+            RunResult.in_progress,
+            RunResult.scores.op("@?")(
+                literal("$.* ? (@.in_progress == true)", JSONPATH)
+            ),
+        ),
+    )
+    for result in in_flight:
+        interrupt_in_flight(result)
     row.status = "cancelled"
     row.finished_at = datetime.now(timezone.utc)
     db.commit()

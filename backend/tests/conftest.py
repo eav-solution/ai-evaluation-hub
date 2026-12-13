@@ -1,17 +1,29 @@
 import os
 
+import pytest
 from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
+from sqlalchemy.engine import make_url
 
 os.environ["DATABASE_URL"] = os.environ.get(
     "TEST_DATABASE_URL",
     "postgresql+psycopg://postgres:postgres@localhost:5432/evalhub_test",
 )
+
+
+def require_test_database(url: str) -> None:
+    """Every test drops all tables, so never point the suite at a real database."""
+    if "test" not in (make_url(url).database or ""):
+        raise RuntimeError(
+            f"Refusing to run tests against database {make_url(url).database!r}: "
+            'TEST_DATABASE_URL must name a database containing "test"'
+        )
+
+
+require_test_database(os.environ["DATABASE_URL"])
 os.environ.setdefault("JWT_SECRET", "test-secret-" + "x" * 52)
 os.environ.setdefault("FERNET_KEY", Fernet.generate_key().decode())
 os.environ.setdefault("CELERY_TASK_ALWAYS_EAGER", "true")
-
-import pytest
-from fastapi.testclient import TestClient
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -83,3 +95,36 @@ def public_dns(monkeypatch):
             (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))
         ],
     )
+
+
+@pytest.fixture
+def wait_for_lock_wait():
+    """Wait until some session in the test database is blocked on a lock.
+
+    Lets a test pin an interleaving: hold a row lock in one session, start
+    the code under test, and release only once it is provably waiting."""
+    import time
+
+    from sqlalchemy import text
+
+    from app.db import engine
+
+    def wait(timeout: float = 10.0) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            # A fresh connection each time: pg_stat_activity is a
+            # per-transaction snapshot.
+            with engine.connect() as conn:
+                waiting = conn.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE datname = current_database() "
+                        "AND wait_event_type = 'Lock'"
+                    )
+                ).scalar()
+            if waiting:
+                return
+            time.sleep(0.01)
+        raise AssertionError("No session waited on a lock")
+
+    return wait

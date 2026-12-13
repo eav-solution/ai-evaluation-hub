@@ -190,4 +190,64 @@ describe("DatasetsPage", () => {
       expect(screen.getByText("General outputs")).toBeInTheDocument();
     });
   });
+
+  it("asks before deleting and shows the server's refusal", async () => {
+    const user = userEvent.setup();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<DatasetsPage />);
+    const row = (await screen.findByText("RAG examples")).closest(".dataset-row") as HTMLElement;
+
+    await user.click(within(row).getByRole("button", {name: "Delete"}));
+    expect(confirm).toHaveBeenCalledWith('Delete dataset "RAG examples"?');
+    expect(mockedApi.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
+
+    confirm.mockReturnValue(true);
+    const listing = mockedApi.getMockImplementation()!;
+    mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (init?.method === "DELETE") {
+        throw new Error("Dataset is used by 1 run. Delete those runs first.");
+      }
+      return listing(path, init);
+    });
+    await user.click(within(row).getByRole("button", {name: "Delete"}));
+
+    expect(
+      await screen.findByText("Dataset is used by 1 run. Delete those runs first."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("RAG examples")).toBeInTheDocument();
+    confirm.mockRestore();
+  });
+
+  it("maps columns of a saved dataset", async () => {
+    const user = userEvent.setup();
+    const listing = mockedApi.getMockImplementation()!;
+    mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/workspaces/workspace-1/datasets/general-data" && !init) {
+        return {
+          id: "general-data",
+          name: "General outputs",
+          format: "csv",
+          row_count: 3,
+          storage_path: "hidden",
+          schema_map: {input: "prompt"},
+          preview: [{prompt: "q", response: "a"}],
+        } as never;
+      }
+      if (init?.method === "PATCH") return {} as never;
+      return listing(path, init);
+    });
+    render(<DatasetsPage />);
+    const row = (await screen.findByText("General outputs")).closest(".dataset-row") as HTMLElement;
+
+    await user.click(within(row).getByRole("button", {name: "Map columns"}));
+    await user.selectOptions(await screen.findByLabelText("Actual output"), "response");
+    await user.click(screen.getByRole("button", {name: "Save mapping"}));
+
+    await waitFor(() => expect(screen.queryByText("Common / RAG")).not.toBeInTheDocument());
+    const patch = mockedApi.mock.calls.find(([, init]) => init?.method === "PATCH");
+    expect(patch?.[0]).toBe("/api/workspaces/workspace-1/datasets/general-data/schema-map");
+    expect(JSON.parse(String(patch?.[1]?.body))).toEqual({
+      schema_map: {input: "prompt", actual_output: "response"},
+    });
+  });
 });

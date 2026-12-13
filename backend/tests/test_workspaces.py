@@ -71,3 +71,27 @@ def test_add_member_unknown_email_404(client, auth_headers):
         headers=auth_headers,
     )
     assert resp.status_code == 404
+
+
+def test_workspaces_list_own_first_then_oldest(client, auth_headers, db):
+    from datetime import datetime, timedelta, timezone
+
+    from app.models import Workspace
+
+    other = _register(client, "early@example.com")
+    shared_id = client.post(
+        "/api/workspaces", json={"name": "Shared"}, headers=other
+    ).json()["id"]
+    client.post(
+        f"/api/workspaces/{shared_id}/members",
+        json={"email": "test@example.com", "role": "member"},
+        headers=other,
+    )
+    client.post("/api/workspaces", json={"name": "Team B"}, headers=auth_headers)
+    # The shared workspace predates every workspace of this user.
+    db.get(Workspace, shared_id).created_at = datetime.now(timezone.utc) - timedelta(days=30)
+    db.commit()
+
+    names = [w["name"] for w in client.get("/api/workspaces", headers=auth_headers).json()]
+
+    assert names == ["Default", "Team B", "Shared"]

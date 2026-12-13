@@ -431,3 +431,88 @@ def test_recovery_republishes_when_dispatch_races_existing_event(
         recover.result(timeout=5)
 
     assert observed_statuses == ["running", "pending"]
+
+
+def test_recovered_job_resumes_after_finished_units(db, object_store, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    import pytest
+
+    from app import generation, tasks
+    from app.models import GenerationJob, GenerationRecord
+
+    workspace, document, job = _setup(db, object_store)
+    job_id = job.id
+    first_calls = []
+
+    def first_attempt(text, count, config, language=None):
+        first_calls.append(text)
+        if len(first_calls) == 2:
+            raise SystemExit("worker stopped")
+        return [generation.QAItem(question="Kept?", answer="A.", context="")]
+
+    monkeypatch.setattr(generation, "generate_qa", first_attempt)
+    with pytest.raises(SystemExit):
+        tasks.generate_dataset(job_id)
+
+    db.expire_all()
+    kept = db.query(GenerationRecord).filter_by(job_id=job_id).one()
+    stale = db.get(GenerationJob, job_id)
+    assert (stale.status, stale.progress_done, stale.progress_total) == (
+        "running",
+        1,
+        2,
+    )
+    stale.heartbeat_at = datetime.now(timezone.utc) - timedelta(hours=1)
+    db.commit()
+
+    second_calls = []
+
+    def second_attempt(text, count, config, language=None):
+        second_calls.append(text)
+        return [
+            generation.QAItem(question="kept?", answer="dup", context=""),
+            generation.QAItem(question="New?", answer="A.", context=""),
+        ]
+
+    monkeypatch.setattr(generation, "generate_qa", second_attempt)
+    tasks.recover_stale_generation_jobs()
+
+    db.expire_all()
+    saved = db.get(GenerationJob, job_id)
+    records = (
+        db.query(GenerationRecord)
+        .filter_by(job_id=job_id)
+        .order_by(GenerationRecord.record_index)
+        .all()
+    )
+    assert (saved.status, saved.attempt) == ("completed", 2)
+    # Only the unfinished unit was requested again.
+    assert second_calls == first_calls[1:]
+    assert [(r.id, r.question, r.record_index) for r in records] == [
+        (kept.id, "Kept?", 0),
+        (records[1].id, "New?", 1),
+    ]
+    assert saved.generated_count == 2
+    assert saved.progress_done == 2
+
+
+def test_recover_pending_job_whose_message_was_lost(db, object_store, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from app import tasks
+    from app.models import GenerationJob, OutboxEvent
+
+    workspace, document, job = _setup(db, object_store)
+    job.created_at = datetime.now(timezone.utc) - timedelta(hours=1)
+    db.commit()
+    dispatched = []
+    monkeypatch.setattr(tasks, "dispatch_outbox_event", dispatched.append)
+
+    tasks.recover_stale_generation_jobs()
+
+    db.expire_all()
+    event = db.query(OutboxEvent).filter_by(dedupe_key=f"generation:{job.id}").one()
+    assert event.payload == {"job_id": job.id}
+    assert dispatched == [event.id]
+    assert db.get(GenerationJob, job.id).status == "pending"

@@ -1,7 +1,9 @@
 import base64
 import json
 import logging
+import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from statistics import fmean, median
 
@@ -12,9 +14,10 @@ from app.config import settings
 from app.datasets import parse_dataset
 from app.db import SessionLocal
 from app.documents import text_storage_key
-from app.endpoints import call_endpoint, extract_response_fields
-from app.evals.base import EvalRow, JudgeConfig, SampleKind
-from app.evals.normalizers import normalize_sample
+from app.endpoints import call_endpoint, extract_response_fields, redact_urls
+from app.evals.base import EvalRow, JudgeConfig, MetricScoringError, SampleKind
+from app.evals.deepeval import effective_threshold
+from app.evals.normalizers import normalize_sample, text_value
 from app.evals.registry import METRICS
 from app.evals.snapshots import library_versions
 from app.evals.samples import (
@@ -112,47 +115,9 @@ def dispatch_outbox_events(limit: int = 100) -> None:
         dispatch_outbox_event(event_id)
 
 
-def _text(value) -> str | None:
-    return None if value is None else str(value)
-
-
-def _contexts(value) -> list[str] | None:
-    if value is None:
-        return None
-    if isinstance(value, list):
-        return [str(item) for item in value]
-    if isinstance(value, str):
-        try:
-            parsed = json.loads(value)
-            if isinstance(parsed, list):
-                return [str(item) for item in parsed]
-        except json.JSONDecodeError:
-            pass
-    return [str(value)]
-
-
-_MISSING = object()
-
-
-def _eval_row(
-    source: dict,
-    mapping: dict,
-    actual_output=_MISSING,
-) -> EvalRow:
-    canonical_map = dict(mapping)
-    if "retrieval_contexts" not in canonical_map and "contexts" in canonical_map:
-        canonical_map["retrieval_contexts"] = canonical_map["contexts"]
-    overrides = (
-        None if actual_output is _MISSING else {"actual_output": actual_output}
-    )
-    sample = normalize_sample(
-        "single_turn",
-        source,
-        canonical_map,
-        overrides=overrides,
-    )
-    assert isinstance(sample, SingleTurnSample)
-    return sample
+def _source_input(source: dict, schema_map: dict) -> str:
+    value = source.get(schema_map.get("input"))
+    return "" if value is None else text_value(value)
 
 
 def _run_schema_map(run: Run, dataset: Dataset) -> dict[str, str]:
@@ -218,7 +183,13 @@ def _run_sample_kind(run: Run, metric_configs: list[dict]) -> SampleKind:
 def _resolve_run_judge(db, run: Run) -> JudgeConfig | None:
     if not run.judge_config:
         return None
-    runtime = resolve_connection(db, run.workspace_id, run.judge_config)
+    # Embedding-only runs store no judge connection.
+    has_judge = bool(
+        run.judge_config.get("connection_id") or run.judge_config.get("provider")
+    )
+    runtime = (
+        resolve_connection(db, run.workspace_id, run.judge_config) if has_judge else None
+    )
     embedding_connection_id = run.judge_config.get("embedding_connection_id")
     embedding_runtime = (
         resolve_connection(
@@ -237,17 +208,19 @@ def _resolve_run_judge(db, run: Run) -> JudgeConfig | None:
         else runtime
     )
     model = run.judge_config.get("model")
-    if not model:
+    if runtime is not None and not model:
         raise ValueError("Judge model is missing")
     return JudgeConfig(
-        provider=runtime.connection_type,
+        provider=runtime.connection_type if runtime else None,
         model=model,
-        api_key=runtime.api_key,
-        base_url=runtime.base_url,
+        api_key=runtime.api_key if runtime else None,
+        base_url=runtime.base_url if runtime else None,
         embedding_model=run.judge_config.get("embedding_model"),
-        embedding_provider=embedding_runtime.connection_type,
-        embedding_base_url=embedding_runtime.base_url,
-        embedding_api_key=embedding_runtime.api_key,
+        embedding_provider=(
+            embedding_runtime.connection_type if embedding_runtime else None
+        ),
+        embedding_base_url=embedding_runtime.base_url if embedding_runtime else None,
+        embedding_api_key=embedding_runtime.api_key if embedding_runtime else None,
     )
 
 
@@ -295,7 +268,7 @@ def _summarize(
                 max=max(values),
                 p50=median(values),
                 pass_rate=fmean(passed) if passed else None,
-                threshold=config.get("threshold"),
+                threshold=effective_threshold(config["key"], config),
             )
         )
 
@@ -341,13 +314,126 @@ def _finish_run(db, run_id: str, attempt: int, values: dict) -> bool:
         .filter_by(id=run_id, status="running", attempt=attempt)
         .update(values, synchronize_session=False)
     )
+    if updated != 1:
+        db.rollback()
+        return False
     db.commit()
-    return updated == 1
+    return True
+
+
+def _lock_if_owner(db, run_id: str, attempt: int) -> bool:
+    """Row-lock the run while this attempt still owns it; else drop pending work.
+
+    Cancel and recovery lock the same row, so they wait for the caller's
+    commit and the owner cannot change between this check and that commit."""
+    owned = (
+        db.query(Run.id)
+        .filter_by(id=run_id, status="running", attempt=attempt)
+        .with_for_update()
+        .scalar()
+    )
+    if owned is None:
+        db.rollback()
+        return False
+    return True
+
+
+def _commit_if_owner(db, run_id: str, attempt: int) -> bool:
+    if not _lock_if_owner(db, run_id, attempt):
+        return False
+    db.commit()
+    return True
+
+
+@contextmanager
+def _heartbeat_while_scoring(run_id: str, attempt: int, interval: float):
+    """Keep the lease alive during one long metric call.
+
+    Only touches the run while this attempt owns it, so it never revives a
+    cancelled or recovered run."""
+    stop = threading.Event()
+
+    def beat() -> None:
+        db = SessionLocal()
+        try:
+            while not stop.wait(interval):
+                updated = (
+                    db.query(Run)
+                    .filter_by(id=run_id, status="running", attempt=attempt)
+                    .update(
+                        {Run.heartbeat_at: datetime.now(timezone.utc)},
+                        synchronize_session=False,
+                    )
+                )
+                db.commit()
+                if updated != 1:
+                    return
+        except Exception:
+            logger.exception("Heartbeat failed for run %s", run_id)
+        finally:
+            db.close()
+
+    thread = threading.Thread(target=beat, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join()
+
+
+def _add_cost(
+    result: RunResult, usage: dict[str, int] | None, cost: float | None
+) -> None:
+    result.usage = _merge_usage(result.usage, usage)
+    if cost is not None:
+        result.estimated_cost = (result.estimated_cost or 0.0) + cost
 
 
 _INTERRUPTED_ENDPOINT = "Endpoint request interrupted before its result was persisted"
 _INTERRUPTED_METRIC = "Evaluation interrupted before its result was persisted"
 _LIBRARY_CHANGED = "Library upgraded mid-run; rerun to score consistently"
+_RESPONSE_SNAPSHOT_MAX_BYTES = 64 * 1024
+
+
+def interrupt_in_flight(result: RunResult) -> bool:
+    """Turn in-flight markers into interruption errors; True when any changed.
+
+    Only recovery (a later attempt) and cancellation call this: in-flight work
+    of a live attempt is pending, not failed."""
+    changed = False
+    if result.in_progress:
+        result.in_progress = False
+        result.error = _INTERRUPTED_ENDPOINT
+        changed = True
+    scores = result.scores or {}
+    if any(score.get("in_progress", False) for score in scores.values()):
+        result.scores = {
+            key: (
+                {**score, "error": _INTERRUPTED_METRIC, "in_progress": False}
+                if score.get("in_progress", False)
+                else score
+            )
+            for key, score in scores.items()
+        }
+        changed = True
+    return changed
+
+
+def _response_snapshot(payload) -> dict:
+    """Bounded copy of the raw endpoint response, kept with the row for audit."""
+    text = json.dumps(payload, ensure_ascii=False)
+    encoded = text.encode()
+    truncated = len(encoded) > _RESPONSE_SNAPSHOT_MAX_BYTES
+    return {
+        "byte_size": len(encoded),
+        "truncated": truncated,
+        "text": (
+            encoded[:_RESPONSE_SNAPSHOT_MAX_BYTES].decode(errors="ignore")
+            if truncated
+            else text
+        ),
+    }
 
 
 def _libraries_changed(run: Run, stored_results: dict) -> bool:
@@ -439,6 +525,10 @@ def _hydrate_image_blocks(
         block.mime_type = asset_row.mime_type
 
 
+def _tool_dumps(tools) -> list[dict] | None:
+    return None if tools is None else [tool.model_dump(mode="json") for tool in tools]
+
+
 def _sample_details(sample: EvaluationSample) -> dict | None:
     if isinstance(sample, MultimodalSample):
         return {
@@ -492,12 +582,8 @@ def _sample_details(sample: EvaluationSample) -> dict | None:
                 "agent_trace": [
                     event.model_dump(mode="json") for event in sample.agent_trace
                 ],
-                "tools_called": [
-                    tool.model_dump(mode="json") for tool in sample.tools_called
-                ],
-                "expected_tools": [
-                    tool.model_dump(mode="json") for tool in sample.expected_tools
-                ],
+                "tools_called": _tool_dumps(sample.tools_called),
+                "expected_tools": _tool_dumps(sample.expected_tools),
                 "metadata": sample.metadata,
                 "tags": sample.tags,
                 "source": (
@@ -592,7 +678,7 @@ def _stored_sample(result: RunResult, sample_kind: SampleKind) -> EvaluationSamp
             input=result.input,
             actual_output=result.actual or "",
             expected_output=result.expected,
-            context=_contexts(sample.get("context")),
+            context=sample.get("context"),
             retrieval_contexts=result.contexts,
             rubrics=sample.get("rubrics"),
         )
@@ -619,12 +705,14 @@ def evaluate_run(run_id: str) -> None:
             for result in db.query(RunResult).filter_by(run_id=run.id).all()
         }
         libraries_changed = _libraries_changed(run, stored_results)
-        run.progress_total = len(source_rows)
-        run.progress_done = sum(
+        progress_done = sum(
             _result_complete(result, metric_keys) for result in stored_results.values()
         )
+        run.progress_total = len(source_rows)
+        run.progress_done = progress_done
         run.heartbeat_at = datetime.now(timezone.utc)
-        db.commit()
+        if not _commit_if_owner(db, run.id, attempt):
+            return
 
         for offset in range(0, len(source_rows), settings.eval_batch_size):
             batch = source_rows[offset : offset + settings.eval_batch_size]
@@ -635,6 +723,11 @@ def evaluate_run(run_id: str) -> None:
                 started = time.perf_counter()
                 row = None
                 result = stored_results.get(index)
+                counted = result is not None and _result_complete(result, metric_keys)
+                if result is not None and interrupt_in_flight(result):
+                    # A previous attempt stopped mid-call; never replay it.
+                    if not _commit_if_owner(db, run.id, attempt):
+                        return
                 if result is None:
                     if run.mode == "endpoint":
                         try:
@@ -646,13 +739,18 @@ def evaluate_run(run_id: str) -> None:
                                     source_ref={"row_index": index},
                                 )
                             else:
-                                request_row = _eval_row(source, schema_map, "")
+                                request_row = normalize_sample(
+                                    "single_turn",
+                                    source,
+                                    schema_map,
+                                    overrides={"actual_output": ""},
+                                )
                         except Exception as exc:
                             result = RunResult(
                                 workspace_id=run.workspace_id,
                                 run_id=run.id,
                                 row_index=index,
-                                input=_text(source.get(schema_map.get("input"))) or "",
+                                input=_source_input(source, schema_map),
                                 scores={},
                                 error=str(exc),
                                 latency_ms=round(
@@ -660,7 +758,8 @@ def evaluate_run(run_id: str) -> None:
                                 ),
                             )
                             db.add(result)
-                            db.commit()
+                            if not _commit_if_owner(db, run.id, attempt):
+                                return
                         else:
                             result = RunResult(
                                 workspace_id=run.workspace_id,
@@ -668,15 +767,16 @@ def evaluate_run(run_id: str) -> None:
                                 row_index=index,
                                 input="",
                                 scores={},
-                                error=_INTERRUPTED_ENDPOINT,
+                                error=None,
                                 latency_ms=None,
+                                in_progress=True,
                             )
                             _write_result_sample(result, request_row)
                             result.actual = None
-                            result.error = _INTERRUPTED_ENDPOINT
                             db.add(result)
                             run.heartbeat_at = datetime.now(timezone.utc)
-                            db.commit()
+                            if not _commit_if_owner(db, run.id, attempt):
+                                return
                             try:
                                 if libraries_changed:
                                     # Scoring would refuse it; skip the call.
@@ -691,17 +791,18 @@ def evaluate_run(run_id: str) -> None:
                                     encrypted_headers=True,
                                 )
                             except Exception as exc:
-                                result.error = str(exc)
+                                result.in_progress = False
+                                result.error = redact_urls(str(exc))
                                 result.latency_ms = round(
                                     (time.perf_counter() - started) * 1000
                                 )
-                                db.commit()
-                            else:
-                                db.refresh(run)
-                                if run.status != "running" or run.attempt != attempt:
+                                if not _commit_if_owner(db, run.id, attempt):
                                     return
+                            else:
+                                result.in_progress = False
                                 result.actual = answer
                                 result.latency_ms = round(endpoint_latency)
+                                result.response_snapshot = _response_snapshot(payload)
                                 try:
                                     optional_mappings = {
                                         key: path
@@ -735,7 +836,8 @@ def evaluate_run(run_id: str) -> None:
                                 else:
                                     _write_result_sample(result, row)
                                     result.error = None
-                                db.commit()
+                                if not _commit_if_owner(db, run.id, attempt):
+                                    return
                     else:
                         try:
                             row = normalize_sample(
@@ -756,7 +858,7 @@ def evaluate_run(run_id: str) -> None:
                                 workspace_id=run.workspace_id,
                                 run_id=run.id,
                                 row_index=index,
-                                input=_text(source.get(schema_map.get("input"))) or "",
+                                input=_source_input(source, schema_map),
                                 scores={},
                                 error=str(exc),
                                 latency_ms=round(
@@ -764,7 +866,8 @@ def evaluate_run(run_id: str) -> None:
                                 ),
                             )
                             db.add(result)
-                            db.commit()
+                            if not _commit_if_owner(db, run.id, attempt):
+                                return
                         else:
                             result = RunResult(
                                 workspace_id=run.workspace_id,
@@ -780,9 +883,14 @@ def evaluate_run(run_id: str) -> None:
                             _write_result_sample(result, row)
                             db.add(result)
                             run.heartbeat_at = datetime.now(timezone.utc)
-                            db.commit()
+                            if not _commit_if_owner(db, run.id, attempt):
+                                return
                     stored_results[index] = result
-                elif result.error is None:
+                elif result.error is None and not _result_complete(
+                    result, metric_keys
+                ):
+                    # Only rows with metrics left to score need their sample;
+                    # a finished row must not fail on a later storage outage.
                     row = _stored_sample(result, sample_kind)
                     try:
                         _hydrate_image_blocks(
@@ -793,50 +901,29 @@ def evaluate_run(run_id: str) -> None:
                             url_cache,
                         )
                     except Exception as exc:
-                        result.scores = {
-                            key: (
-                                {
-                                    **score,
-                                    "error": _INTERRUPTED_METRIC,
-                                    "in_progress": False,
-                                }
-                                if score.get("in_progress", False)
-                                else score
-                            )
-                            for key, score in (result.scores or {}).items()
-                        }
+                        row = None
                         result.error = str(exc)
-                        db.commit()
+                        if not _commit_if_owner(db, run.id, attempt):
+                            return
 
                 if result.error is None and row is not None:
                     for config in metric_configs:
                         metric_key = config["key"]
-                        scores = dict(result.scores or {})
-                        existing = scores.get(metric_key)
-                        if existing is not None:
-                            if existing.get("in_progress", False):
-                                scores[metric_key] = {
-                                    **existing,
-                                    "error": _INTERRUPTED_METRIC,
-                                    "in_progress": False,
-                                }
-                                result.scores = scores
-                                db.commit()
+                        if metric_key in (result.scores or {}):
                             continue
 
-                        db.refresh(run)
-                        if run.status != "running" or run.attempt != attempt:
-                            return
+                        scores = dict(result.scores or {})
                         scores[metric_key] = {
                             "score": None,
                             "reason": None,
                             "passed": None,
-                            "error": _INTERRUPTED_METRIC,
+                            "error": None,
                             "in_progress": True,
                         }
                         result.scores = scores
                         run.heartbeat_at = datetime.now(timezone.utc)
-                        db.commit()
+                        if not _commit_if_owner(db, run.id, attempt):
+                            return
                         try:
                             if libraries_changed:
                                 raise ValueError(_LIBRARY_CHANGED)
@@ -845,9 +932,12 @@ def evaluate_run(run_id: str) -> None:
                                 for key, value in config.items()
                                 if key != "key"
                             }
-                            score = METRICS[metric_key].score(
-                                row, judge, scorer_config
-                            )
+                            with _heartbeat_while_scoring(
+                                run.id, attempt, settings.evaluation_lease_seconds / 3
+                            ):
+                                score = METRICS[metric_key].score(
+                                    row, judge, scorer_config
+                                )
                             terminal = {
                                 "score": score.score,
                                 "reason": score.reason,
@@ -855,11 +945,7 @@ def evaluate_run(run_id: str) -> None:
                                 "error": None,
                                 "in_progress": False,
                             }
-                            result.usage = _merge_usage(result.usage, score.usage)
-                            if score.estimated_cost is not None:
-                                result.estimated_cost = (
-                                    result.estimated_cost or 0.0
-                                ) + score.estimated_cost
+                            _add_cost(result, score.usage, score.estimated_cost)
                         except Exception as exc:
                             terminal = {
                                 "score": None,
@@ -868,33 +954,29 @@ def evaluate_run(run_id: str) -> None:
                                 "error": str(exc),
                                 "in_progress": False,
                             }
-                        db.refresh(run)
-                        if run.status != "running" or run.attempt != attempt:
-                            return
+                            if isinstance(exc, MetricScoringError):
+                                _add_cost(result, exc.usage, exc.estimated_cost)
                         scores = dict(result.scores or {})
                         scores[metric_key] = terminal
                         result.scores = scores
                         run.heartbeat_at = datetime.now(timezone.utc)
-                        db.commit()
+                        if not _commit_if_owner(db, run.id, attempt):
+                            return
 
-                    scores = result.scores or {}
-                    result.error = (
-                        "All metrics failed"
-                        if all(
-                            scores.get(key, {}).get("score") is None
-                            for key in metric_keys
-                        )
-                        else None
-                    )
-                    db.commit()
-
-                run.progress_done = sum(
-                    _result_complete(item, metric_keys)
-                    for item in stored_results.values()
-                )
+                if result.error is None and all(
+                    (result.scores or {}).get(key, {}).get("score") is None
+                    for key in metric_keys
+                ):
+                    result.error = "All metrics failed"
+                if not counted and _result_complete(result, metric_keys):
+                    progress_done += 1
+                run.progress_done = progress_done
                 run.heartbeat_at = datetime.now(timezone.utc)
-                db.commit()
+                if not _commit_if_owner(db, run.id, attempt):
+                    return
 
+        if not _lock_if_owner(db, run.id, attempt):
+            return
         db.query(RunSummary).filter_by(run_id=run.id).delete()
         results = db.query(RunResult).filter_by(run_id=run.id).all()
         _summarize(db, run, results, metric_configs)
@@ -926,6 +1008,46 @@ def evaluate_run(run_id: str) -> None:
         )
     finally:
         db.close()
+
+
+def _requeue_lost_pending(db, model, cutoff, prefix: str, kind: str, payload_key: str) -> list[str]:
+    """Outbox events for pending work whose broker message was lost.
+
+    Published events are deleted, so a pending row older than the lease with
+    no event left has nothing that will ever start it. A duplicate message is
+    harmless: the worker claims only status == "pending"."""
+    # ponytail: re-sends every lease while a backlog keeps rows pending; add a
+    # dispatched_at column if the extra no-op messages ever matter.
+    event_ids: list[str] = []
+    candidate_ids = [
+        row[0]
+        for row in db.query(model.id)
+        .filter(model.status == "pending", model.created_at < cutoff)
+        .all()
+    ]
+    for item_id in candidate_ids:
+        dedupe_key = f"{prefix}:{item_id}"
+        item = (
+            db.query(model)
+            .filter_by(id=item_id, status="pending")
+            .with_for_update(skip_locked=True)
+            .one_or_none()
+        )
+        if (
+            item is None
+            or db.query(OutboxEvent.id).filter_by(dedupe_key=dedupe_key).first()
+            is not None
+        ):
+            db.rollback()
+            continue
+        event = OutboxEvent(
+            kind=kind, dedupe_key=dedupe_key, payload={payload_key: item_id}
+        )
+        db.add(event)
+        db.flush()
+        event_ids.append(event.id)
+        db.commit()
+    return event_ids
 
 
 @celery_app.task(name="app.tasks.recover_stale_evaluation_runs")
@@ -977,6 +1099,9 @@ def recover_stale_evaluation_runs() -> None:
             db.flush()
             event_ids.append(event.id)
             db.commit()
+        event_ids += _requeue_lost_pending(
+            db, Run, cutoff, "evaluation", "evaluate_run", "run_id"
+        )
     finally:
         db.close()
     for event_id in event_ids:
@@ -996,10 +1121,6 @@ def generate_dataset(job_id: str) -> None:
                 {
                     GenerationJob.status: "running",
                     GenerationJob.error: None,
-                    GenerationJob.unit_errors: [],
-                    GenerationJob.generated_count: 0,
-                    GenerationJob.progress_done: 0,
-                    GenerationJob.progress_total: 0,
                     GenerationJob.attempt: GenerationJob.attempt + 1,
                     GenerationJob.heartbeat_at: now,
                     GenerationJob.finished_at: None,
@@ -1010,7 +1131,6 @@ def generate_dataset(job_id: str) -> None:
         if claimed != 1:
             db.rollback()
             return
-        db.query(GenerationRecord).filter_by(job_id=job_id).delete()
         db.commit()
         job = db.get(GenerationJob, job_id)
         attempt = job.attempt
@@ -1058,14 +1178,30 @@ def generate_dataset(job_id: str) -> None:
         if job is None:
             db.rollback()
             return
+        # Units are numbered by build order and each one commits its records,
+        # errors and progress_done together, so progress_done is the
+        # checkpoint: a recovered attempt resumes after it, paying for no
+        # finished unit twice and keeping the records it already made.
+        resume_from = job.progress_done
+        if resume_from and job.progress_total != len(units):
+            raise ValueError(
+                "Generation units changed since the job started; start a new job"
+            )
         job.progress_total = len(units)
         job.heartbeat_at = datetime.now(timezone.utc)
         db.commit()
 
-        seen: set[str] = set()
-        unit_errors: list[dict] = []
-        next_index = 0
+        existing = (
+            db.query(GenerationRecord.record_index, GenerationRecord.question)
+            .filter_by(job_id=job_id)
+            .all()
+        )
+        seen = {generation.normalize_question(question) for _, question in existing}
+        next_index = max((index for index, _ in existing), default=-1) + 1
+        unit_errors: list[dict] = list(job.unit_errors or [])
         for unit_number, unit in enumerate(units):
+            if unit_number < resume_from:
+                continue
             db.refresh(job)
             if job.status != "running" or job.attempt != attempt:
                 return
@@ -1215,6 +1351,9 @@ def recover_stale_generation_jobs() -> None:
             db.flush()
             event_ids.append(event.id)
             db.commit()
+        event_ids += _requeue_lost_pending(
+            db, GenerationJob, cutoff, "generation", "generate_dataset", "job_id"
+        )
     finally:
         db.close()
     for event_id in event_ids:

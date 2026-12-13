@@ -199,6 +199,6 @@ Máy chạy backend phải truy cập được `raw.githubusercontent.com` (back
 ## Cách chạy nhanh
 
 1. Upload file vào workspace (CSV/JSON đều được app nhận).
-2. Mở dataset → map cột theo bảng trên (tên cột trùng tên field nên chọn thẳng).
+2. Map cột theo bảng trên (tên cột trùng tên field nên app thường tự map). Cần map lại thì bấm **Map** ngay sau khi upload, hoặc **Map columns** ở dòng dataset đã lưu trên trang Datasets.
 3. Tạo run **static mode**, chọn đúng metric của file, set config nếu bảng có ghi.
 4. So điểm 3 records với cột "Điểm kỳ vọng". Cột `note` trong từng record nhắc lại kỳ vọng của record đó.

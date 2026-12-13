@@ -256,7 +256,10 @@ export function DatasetUpload({
     fileInputRef.current?.click();
   }
 
-  const uploadable = rows.filter((row) => row.status === "staged" && !row.error);
+  // A row still counting its records might be over the row limit: wait for the count.
+  const uploadable = rows.filter(
+    (row) => row.status === "staged" && !row.error && row.records !== null,
+  );
   const canUpload =
     phase === "staging" &&
     uploadable.length > 0 &&
@@ -386,7 +389,7 @@ export function DatasetUpload({
               {row.status === "uploaded" && row.needsMapping && (
                 <span className="capability-badge">Needs mapping</span>
               )}
-              {row.status === "uploaded" && row.needsMapping && row.dataset && (
+              {row.status === "uploaded" && row.dataset && (
                 <button
                   type="button"
                   onClick={() =>

@@ -210,3 +210,49 @@ def test_nonmember_cannot_access_dataset(client, auth_headers, object_store):
         headers={"Authorization": f"Bearer {token}"},
     )
     assert response.status_code == 404
+
+
+def test_delete_dataset_with_runs_returns_409(client, auth_headers, db, object_store):
+    from app.models import Dataset, Run, Workspace
+
+    workspace = db.query(Workspace).filter_by(name="Default").one()
+    dataset = Dataset(
+        workspace_id=workspace.id,
+        name="Used",
+        format="json",
+        row_count=1,
+        storage_path=f"datasets/{workspace.id}/used.json",
+        schema_map={},
+    )
+    db.add(dataset)
+    db.flush()
+    db.add(
+        Run(
+            workspace_id=workspace.id,
+            dataset_id=dataset.id,
+            name="Run",
+            mode="static",
+            metric_config={"metrics": []},
+            judge_config={},
+        )
+    )
+    db.commit()
+
+    response = client.delete(
+        f"/api/workspaces/{workspace.id}/datasets/{dataset.id}", headers=auth_headers
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Dataset is used by 1 run. Delete those runs first."
+    db.expire_all()
+    assert db.get(Dataset, dataset.id) is not None
+
+
+def test_upload_routes_run_off_the_event_loop():
+    import inspect
+
+    from app.routers import datasets, documents
+
+    # FastAPI runs sync routes in its threadpool; async ones block the loop
+    # while they parse, store and commit.
+    assert not inspect.iscoroutinefunction(datasets.upload_dataset)
+    assert not inspect.iscoroutinefunction(documents.upload_documents)

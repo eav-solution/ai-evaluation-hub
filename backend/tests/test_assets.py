@@ -230,6 +230,45 @@ def test_delete_upload_rejects_dataset_payload_reference(
     assert response.status_code == 409
 
 
+@pytest.mark.parametrize("referenced", [True, False])
+def test_delete_upload_parses_dataset_references(
+    client, workspace, auth_headers, db, monkeypatch, referenced
+):
+    import csv
+    import io
+
+    from app.models import Dataset
+
+    stored = {}
+    asset_id = _upload_image(client, workspace, auth_headers, stored, monkeypatch)
+    dataset = Dataset(
+        workspace_id=workspace.id,
+        name="Image rows",
+        format="csv",
+        row_count=1,
+        storage_path=f"datasets/{workspace.id}/images.csv",
+        schema_map={},
+    )
+    db.add(dataset)
+    db.commit()
+    if referenced:
+        # Every character escaped: the raw bytes never contain the id.
+        escaped = "".join(f"\\u{ord(char):04x}" for char in asset_id)
+        cell = '[{"type": "image", "asset_id": "' + escaped + '"}]'
+    else:
+        cell = f"Asset {asset_id} was mentioned in passing"
+    buffer = io.StringIO()
+    csv.writer(buffer).writerows([["answer"], [cell]])
+    stored[dataset.storage_path] = buffer.getvalue().encode()
+
+    response = client.delete(
+        f"/api/workspaces/{workspace.id}/assets/{asset_id}",
+        headers=auth_headers,
+    )
+
+    assert response.status_code == (409 if referenced else 204)
+
+
 def test_delete_upload_rejects_artifact_payload_reference(
     client, workspace, auth_headers, db, monkeypatch
 ):

@@ -182,7 +182,7 @@ def test_new_adapters_declare_kind_requirements_and_resources():
 
     expected = {
         "ragas.noise_sensitivity": ("single_turn", {"retrieval_contexts", "expected_output"}, {"judge"}),
-        "ragas.semantic_similarity": ("single_turn", {"expected_output"}, {"judge", "embedding"}),
+        "ragas.semantic_similarity": ("single_turn", {"expected_output"}, {"embedding"}),
         "ragas.string_presence": ("single_turn", {"expected_output"}, set()),
         "ragas.instance_rubrics": ("single_turn", {"rubrics"}, {"judge"}),
         "deepeval.summarization": ("single_turn", set(), {"judge"}),

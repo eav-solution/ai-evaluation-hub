@@ -89,7 +89,8 @@ def extract_text(
         raise ValueError(f"Unsupported document format: {format}")
 
     text = re.sub(r"\r\n?", "\n", text)
-    text = re.sub(r"[ \t]+\n", "\n", text).strip()
+    # Per line, not a regex: "[ \t]+\n" is quadratic on long blank runs.
+    text = "\n".join(line.rstrip(" \t") for line in text.split("\n")).strip()
     if len(text) > max_chars:
         raise ValueError("Document exceeds the extracted text limit")
     if not text:

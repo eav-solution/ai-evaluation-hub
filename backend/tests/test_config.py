@@ -39,3 +39,11 @@ def test_compose_keeps_data_services_local_and_secrets_out_of_the_file():
     text = path.read_text()
     assert "dev-secret-change-me" not in text
     assert "JWT_SECRET: ${JWT_SECRET:?" in text
+
+
+def test_test_suite_refuses_non_test_database():
+    from conftest import require_test_database
+
+    with pytest.raises(RuntimeError, match="evalhub"):
+        require_test_database("postgresql+psycopg://u:p@localhost:5432/evalhub")
+    require_test_database("postgresql+psycopg://u:p@localhost:5432/evalhub_test_g3")

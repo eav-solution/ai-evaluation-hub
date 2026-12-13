@@ -323,3 +323,28 @@ def test_reference_and_tool_metrics_declare_requirements_and_resources():
         "deepeval.goal_accuracy",
     ):
         assert METRICS[key].requires == frozenset({"turns"})
+
+
+def test_out_of_range_score_keeps_usage():
+    from app.evals.base import CallableAdapter, MetricScore, MetricScoringError
+
+    adapter = CallableAdapter(
+        key="test.range",
+        framework="test",
+        display_name="Range",
+        description="Range",
+        requires=frozenset(),
+        scorer=lambda row, judge, config: MetricScore(
+            "test.range",
+            1.5,
+            "too high",
+            True,
+            usage={"input_tokens": 10, "output_tokens": 2},
+            estimated_cost=0.01,
+        ),
+    )
+
+    with pytest.raises(MetricScoringError) as raised:
+        adapter.score(None, None, {})
+    assert raised.value.usage == {"input_tokens": 10, "output_tokens": 2}
+    assert raised.value.estimated_cost == 0.01

@@ -8,6 +8,8 @@ from app.connections import openai_client_args
 from app.evals.base import JudgeConfig
 
 _OPENAI_TYPES = ("openai", "openai_compatible")
+# Judge calls are paid; a failed one is reported, never replayed by the SDK.
+_NO_RETRIES = {"max_retries": 0}
 _TRUNCATED_MESSAGE = (
     "Judge hit the token limit; raise JUDGE_MAX_TOKENS or shorten the input"
 )
@@ -86,19 +88,22 @@ def _client(judge: JudgeConfig):
         return OpenAI(
             **openai_client_args(
                 judge.provider, judge.base_url, judge.api_key, async_=False
-            )
+            ),
+            **_NO_RETRIES,
         )
     if judge.provider == "anthropic":
         from anthropic import Anthropic
 
-        return Anthropic(api_key=judge.api_key)
+        return Anthropic(api_key=judge.api_key, **_NO_RETRIES)
     raise ValueError(f"Unsupported judge provider: {judge.provider}")
 
 
 def _async_openai_from(provider: str, base_url: str | None, api_key: str | None):
     from openai import AsyncOpenAI
 
-    return AsyncOpenAI(**openai_client_args(provider, base_url, api_key, async_=True))
+    return AsyncOpenAI(
+        **openai_client_args(provider, base_url, api_key, async_=True), **_NO_RETRIES
+    )
 
 
 def _async_client(judge: JudgeConfig):
@@ -109,7 +114,7 @@ def _async_client(judge: JudgeConfig):
     if judge.provider == "anthropic":
         from anthropic import AsyncAnthropic
 
-        return AsyncAnthropic(api_key=judge.api_key)
+        return AsyncAnthropic(api_key=judge.api_key, **_NO_RETRIES)
     raise ValueError(f"Unsupported judge provider: {judge.provider}")
 
 
@@ -189,6 +194,9 @@ def ragas_llm(judge: JudgeConfig):
         judge.model,
         provider=provider,
         client=_async_client(judge),
+        max_tokens=settings.judge_max_tokens,
+        # Instructor re-asks on a reply it cannot parse; that is a paid replay.
+        **_NO_RETRIES,
     )
     tracker = UsageTracker(judge.provider, judge.model)
     llm.client.hooks.on("completion:response", tracker.record_response)

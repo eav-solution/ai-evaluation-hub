@@ -180,15 +180,15 @@ async function renderCatalog(payload = catalog) {
 }
 
 describe("Leaderboard views", () => {
-  it("shows category sections with one card per scored current benchmark, and switches track", async () => {
+  it("shows category sections with one card per current benchmark, and switches track", async () => {
     const user = await renderCatalog();
 
-    expect(screen.getAllByRole("heading", {level: 2}).map((h) => h.textContent)).toEqual(["General knowledge · 1"]);
-    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(screen.getAllByRole("heading", {level: 2}).map((h) => h.textContent)).toEqual(["Coding · 2", "General knowledge · 1"]);
+    expect(screen.getAllByRole("article")).toHaveLength(3);
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", {name: "Multimodal"}));
-    expect(screen.getAllByRole("heading", {level: 2}).map((h) => h.textContent)).toEqual(["Multimodal understanding · 1"]);
+    expect(screen.getAllByRole("heading", {level: 2}).map((h) => h.textContent)).toEqual(["Multimodal understanding · 3"]);
   });
 
   it("lists only scored models, best first, with ties sharing a rank", async () => {
@@ -249,14 +249,14 @@ describe("Leaderboard views", () => {
     expect(modelsIn(card("MMLU-Pro"))).toEqual(["GPT Test Lite"]);
   });
 
-  it("leaves out a card when no listed model has a score, and says so when no card is left", async () => {
+  it("keeps a card with no matching scores and says so inside it", async () => {
     const user = await renderCatalog();
 
-    expect(screen.queryByRole("article", {name: "SWE-bench Pro"})).not.toBeInTheDocument();
+    expect(within(card("SWE-bench Pro")).getByText("No scores match these filters")).toBeInTheDocument();
 
     await user.selectOptions(screen.getByLabelText("Tier"), "Mid-range");
-    expect(screen.getByRole("status")).toHaveTextContent("No scores match these filters");
-    expect(screen.queryByRole("article")).not.toBeInTheDocument();
+    expect(modelsIn(card("MMLU-Pro"))).toEqual([]);
+    expect(within(card("MMLU-Pro")).getByText("No scores match these filters")).toBeInTheDocument();
   });
 
   it("shows a whole-view empty state when no model matches", async () => {
@@ -315,23 +315,24 @@ describe("Models selector", () => {
     expect(modelsIn(card("Old Bench"))).toEqual(["GPT Old Frontier"]);
   });
 
-  it("shows only the models released in a chosen year, and keeps that year when filters empty it", async () => {
+  it("adds a chosen year's older models to the current ones, falling back to the newest year left", async () => {
     const user = await renderCatalog(historyCatalog);
 
     expect(modelOptions()).toEqual(["Current (4)", "Current + older (9)", "2025 (2)", "2024 (1)", "2023 (2)"]);
     await user.selectOptions(screen.getByLabelText("Models"), "2023");
     expect(modelsIn(card("MMLU-Pro"))).toContain("Mistral 2023");
+    expect(modelsIn(card("MMLU-Pro"))).toContain("GPT Test Frontier");
     expect(modelsIn(card("Old Bench"))).toEqual(["GPT 2023 A"]);
     expect(screen.queryByRole("button", {name: "View details for GPT Old Frontier"})).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", {name: "View details for GPT Test Frontier"})).not.toBeInTheDocument();
 
     await user.selectOptions(screen.getByLabelText("Models"), "2025");
     expect(modelsIn(card("MMLU-Pro"))).toContain("GPT Old Frontier");
 
+    // Mistral has no 2025 models: the selector falls back to its newest year, 2023.
     await user.selectOptions(screen.getByLabelText("Provider"), "mistral");
-    expect(screen.getByLabelText("Models")).toHaveValue("2025");
-    expect(modelOptions()).toEqual(["Current (0)", "Current + older (1)", "2023 (1)", "2025 (0)"]);
-    expect(screen.getByRole("status")).toHaveTextContent("No models match these filters");
+    expect(screen.getByLabelText("Models")).toHaveValue("2023");
+    expect(modelOptions()).toEqual(["Current (0)", "Current + older (1)", "2023 (1)"]);
+    expect(modelsIn(card("MMLU-Pro"))).toEqual(["Mistral 2023"]);
   });
 
   it("hints when a provider has only older models, and Show older models reveals them", async () => {

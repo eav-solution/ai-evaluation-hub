@@ -1,6 +1,6 @@
 from typing import Any
 
-from app.evals.base import JudgeConfig, MetricScore, missing_config
+from app.evals.base import JudgeConfig, MetricScore, MetricScoringError, missing_config
 from app.evals.json_schema import model_from_object_schema
 from app.evals.judges import (
     deepeval_llm,
@@ -46,6 +46,16 @@ _EXCHANGE_METRICS = {
     "mcp_task_completion",
     "multi_turn_mcp_use",
 }
+
+
+def effective_threshold(key: str, config: dict) -> float | None:
+    """The threshold rows are really judged against. DeepEval strict mode
+    replaces the configured one with a perfect score (0 on the inverted,
+    lower-is-better metrics)."""
+    framework, name = key.split(".", 1)
+    if framework == "deepeval" and config.get("strict_mode"):
+        return 0.0 if name in _INVERTED_METRICS else 1.0
+    return config.get("threshold")
 
 
 def _from_first_user_turn(row: ConversationSample) -> ConversationSample:
@@ -628,8 +638,10 @@ def _test_case(row: EvaluationSample, name: str):
         test_case = LLMTestCase(
             input=row.input,
             actual_output=row.actual_output,
-            tools_called=[_deepeval_tool_call(tool) for tool in row.tools_called],
-            expected_tools=[_deepeval_tool_call(tool) for tool in row.expected_tools],
+            tools_called=[_deepeval_tool_call(tool) for tool in row.tools_called or []],
+            expected_tools=[
+                _deepeval_tool_call(tool) for tool in row.expected_tools or []
+            ],
             metadata=row.metadata,
             tags=row.tags,
         )
@@ -680,5 +692,9 @@ def score_metric(
             usage=usage,
             estimated_cost=estimated_cost,
         )
+    except Exception as exc:
+        raise MetricScoringError(
+            str(exc), *usage_snapshot(getattr(metric, "model", None))
+        ) from exc
     finally:
         _release_marker_images(created_image_ids)

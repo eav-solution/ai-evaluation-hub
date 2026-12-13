@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -192,26 +193,58 @@ def build_payload(
             }
             for item in summaries
         ],
-        "results": [
-            {
-                "row_index": item.row_index,
-                "input": item.input,
-                "expected": item.expected,
-                "actual": item.actual,
-                "contexts": item.contexts,
-                "scores": item.scores,
-                "error": item.error,
-                "latency_ms": item.latency_ms,
-                "details": item.details,
-                "usage": item.usage,
-                "estimated_cost": item.estimated_cost,
-            }
-            for item in results
-        ],
+        "results": [_result_payload(item) for item in results],
     }
 
 
+def _result_payload(item: RunResult) -> dict:
+    return {
+        "row_index": item.row_index,
+        "input": item.input,
+        "expected": item.expected,
+        "actual": item.actual,
+        "contexts": item.contexts,
+        "scores": item.scores,
+        "error": item.error,
+        "latency_ms": item.latency_ms,
+        "details": item.details,
+        "usage": item.usage,
+        "estimated_cost": item.estimated_cost,
+    }
+
+
+def csv_safe(value):
+    """Prefix text a spreadsheet would run as a formula (OWASP CSV injection).
+    Numbers, booleans and None pass through unchanged."""
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + value
+    return value
+
+
+def iter_json(
+    run: Run,
+    summaries: list[RunSummary],
+    results: Iterable[RunResult],
+) -> Iterator[str]:
+    """The build_payload document, written one result at a time."""
+    head = build_payload(run, summaries, [])
+    yield (
+        f'{{"run": {json.dumps(head["run"], ensure_ascii=False)}, '
+        f'"summaries": {json.dumps(head["summaries"], ensure_ascii=False)}, '
+        '"results": ['
+    )
+    for index, item in enumerate(results):
+        separator = ", " if index else ""
+        yield separator + json.dumps(_result_payload(item), ensure_ascii=False)
+    yield "]}"
+
+
 def render_csv(run: Run, results: list[RunResult]) -> str:
+    return "".join(iter_csv(run, results))
+
+
+def iter_csv(run: Run, results: Iterable[RunResult]) -> Iterator[str]:
+    """The CSV export, yielded row by row so large runs can stream."""
     metric_keys = [item["key"] for item in run.metric_config["metrics"]]
     base_fields = [
         "row_index",
@@ -233,6 +266,9 @@ def render_csv(run: Run, results: list[RunResult]) -> str:
     output = io.StringIO()
     writer = csv.DictWriter(output, fieldnames=base_fields + metric_fields)
     writer.writeheader()
+    yield output.getvalue()
+    output.seek(0)
+    output.truncate()
     for result in results:
         row = {
             "row_index": result.row_index,
@@ -253,8 +289,10 @@ def render_csv(run: Run, results: list[RunResult]) -> str:
                 if isinstance(value, bool):
                     value = str(value).lower()
                 row[f"{key}.{field}"] = value
-        writer.writerow(row)
-    return output.getvalue()
+        writer.writerow({field: csv_safe(value) for field, value in row.items()})
+        yield output.getvalue()
+        output.seek(0)
+        output.truncate()
 
 
 def render_html(

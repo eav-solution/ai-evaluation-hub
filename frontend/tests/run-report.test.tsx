@@ -1,10 +1,11 @@
 import type {PropsWithChildren} from "react";
-import {fireEvent, render, screen, waitFor, within} from "@testing-library/react";
-import {beforeEach, describe, expect, it, vi} from "vitest";
+import {act, fireEvent, render, screen, waitFor, within} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 
 import {RunReport, metricLabel} from "@/components/RunReport";
 import {api, getToken} from "@/lib/api";
-import type {Metric, Run, RunResult} from "@/lib/types";
+import type {Metric, Run, RunResultDetail} from "@/lib/types";
 
 vi.mock("@/lib/api", () => ({api: vi.fn(), download: vi.fn(), getToken: vi.fn()}));
 vi.mock("recharts", () => {
@@ -97,14 +98,34 @@ beforeEach(() => {
 function mockReportApi(
   catalog: Promise<Metric[]>,
   nextRun: Run = run,
-  results: RunResult[] = [],
+  results: RunResultDetail[] = [],
 ) {
   mockedApi.mockImplementation((path: string) => {
     if (path === "/api/metrics") return catalog as never;
-    if (path.endsWith("/results")) return Promise.resolve(results) as never;
+    if (path.includes("/results?")) return Promise.resolve(resultPage(results)) as never;
+    const detail = results.find((row) => path.endsWith(`/results/${row.id}`));
+    if (detail) return Promise.resolve(detail) as never;
     return Promise.resolve(nextRun) as never;
   });
 }
+
+// What GET /results returns: rows without their details, plus paging data.
+function resultPage(results: RunResultDetail[], total = results.length) {
+  return {
+    results: results.map(({details, ...row}) => ({
+      ...row,
+      has_details: Boolean(details && Object.keys(details).length),
+    })),
+    total,
+    limit: 100,
+    offset: 0,
+    score_buckets: [0, 0, 0, 0, results.length],
+  };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const toxicity: Metric = {
   ...metric,
@@ -114,7 +135,7 @@ const toxicity: Metric = {
   info: {...metric.info, score_direction: "lower_is_better"},
 };
 
-function result(row_index: number, input: string, score: number | null): RunResult {
+function result(row_index: number, input: string, score: number | null): RunResultDetail {
   return {
     id: `result-${row_index}`,
     row_index,
@@ -155,7 +176,7 @@ describe("RunReport metric information", () => {
       blob: () => Promise.resolve(new Blob(["image"])),
     });
     vi.stubGlobal("fetch", fetchMock);
-    const multimodalResult: RunResult = {
+    const multimodalResult: RunResultDetail = {
       ...result(0, "Describe the chart", 1),
       actual: "Revenue rises.",
       details: {
@@ -175,9 +196,9 @@ describe("RunReport metric information", () => {
 
     await screen.findByText("RAG benchmark");
     expect(fetchMock).not.toHaveBeenCalled();
-    const metadataSummary = screen.getByText("Result metadata");
+    const metadataSummary = await screen.findByText("Result metadata");
     fireEvent.click(metadataSummary);
-    expect(screen.getByText("Input blocks")).toBeInTheDocument();
+    expect(await screen.findByText("Input blocks")).toBeInTheDocument();
     expect(screen.getByText("Output blocks")).toBeInTheDocument();
     expect(screen.getAllByText("Describe the chart")).toHaveLength(2);
     expect(screen.getAllByText("Revenue rises.")).toHaveLength(2);
@@ -219,14 +240,20 @@ describe("RunReport metric information", () => {
       ],
     };
     mockReportApi(Promise.resolve([toxicity]), toxicityRun, [
-      result(0, "missing", null),
-      result(1, "high", 0.8),
       result(2, "low", 0.1),
+      result(1, "high", 0.8),
+      result(0, "missing", null),
     ]);
     render(<RunReport workspaceId="workspace-1" runId="run-1" />);
 
     await screen.findByText("RAG benchmark");
     fireEvent.change(screen.getByLabelText("Sort by"), {target: {value: toxicity.key}});
+    await waitFor(() =>
+      expect(mockedApi).toHaveBeenCalledWith(
+        `/api/workspaces/workspace-1/runs/run-1/results?limit=100&offset=0&sort=${toxicity.key}`,
+      ),
+    );
+    // The server orders the page; the table keeps that order.
     const rows = screen.getAllByRole("row").slice(1);
     expect(within(rows[0]).getByText("low")).toBeInTheDocument();
     expect(within(rows[1]).getByText("high")).toBeInTheDocument();
@@ -272,7 +299,7 @@ describe("RunReport metric information", () => {
   });
 
   it("shows trusted context, details, usage, and cost in a row drill-down", async () => {
-    const enriched: RunResult = {
+    const enriched: RunResultDetail = {
       id: "result-enriched",
       row_index: 0,
       input: "question",
@@ -292,11 +319,11 @@ describe("RunReport metric information", () => {
     render(<RunReport workspaceId="workspace-1" runId="run-1" />);
 
     await screen.findByText("RAG benchmark");
-    const summary = screen.getByText("Result metadata");
+    const summary = await screen.findByText("Result metadata");
     fireEvent.click(summary);
     const drilldown = summary.closest("details");
     expect(drilldown).not.toBeNull();
-    expect(within(drilldown as HTMLElement).getByText("Trusted context")).toBeInTheDocument();
+    expect(await within(drilldown as HTMLElement).findByText("Trusted context")).toBeInTheDocument();
     expect(within(drilldown as HTMLElement).getAllByText(/trusted fact/)).toHaveLength(2);
     expect(within(drilldown as HTMLElement).getByText("Details")).toBeInTheDocument();
     expect(within(drilldown as HTMLElement).getByText("Usage")).toBeInTheDocument();
@@ -305,7 +332,7 @@ describe("RunReport metric information", () => {
   });
 
   it("shows typed agent trace and tool sections without duplicating them in Details", async () => {
-    const agentResult: RunResult = {
+    const agentResult: RunResultDetail = {
       ...result(0, "book a flight", 1),
       details: {
         sample: {
@@ -322,10 +349,10 @@ describe("RunReport metric information", () => {
     render(<RunReport workspaceId="workspace-1" runId="run-1" />);
 
     await screen.findByText("RAG benchmark");
-    const summary = screen.getByText("Result metadata");
+    const summary = await screen.findByText("Result metadata");
     fireEvent.click(summary);
     const drilldown = summary.closest("details") as HTMLElement;
-    expect(within(drilldown).getByText("Agent trace")).toBeInTheDocument();
+    expect(await within(drilldown).findByText("Agent trace")).toBeInTheDocument();
     expect(within(drilldown).getByText("Tools called")).toBeInTheDocument();
     expect(within(drilldown).getByText("Expected tools")).toBeInTheDocument();
     expect(within(drilldown).getByText("Details")).toBeInTheDocument();
@@ -335,7 +362,7 @@ describe("RunReport metric information", () => {
   });
 
   it("shows typed conversation and MCP sections", async () => {
-    const conversationResult: RunResult = {
+    const conversationResult: RunResultDetail = {
       ...result(0, "Where is my order?", 1),
       actual: "It ships tomorrow.",
       details: {
@@ -360,10 +387,10 @@ describe("RunReport metric information", () => {
     render(<RunReport workspaceId="workspace-1" runId="run-1" />);
 
     await screen.findByText("RAG benchmark");
-    const summary = screen.getByText("Result metadata");
+    const summary = await screen.findByText("Result metadata");
     fireEvent.click(summary);
     const drilldown = summary.closest("details") as HTMLElement;
-    expect(within(drilldown).getByText("Turns")).toBeInTheDocument();
+    expect(await within(drilldown).findByText("Turns")).toBeInTheDocument();
     expect(within(drilldown).getByText("Chatbot role")).toBeInTheDocument();
     expect(within(drilldown).getByText("support agent")).toBeInTheDocument();
     expect(within(drilldown).getByText("Conversation context")).toBeInTheDocument();
@@ -387,7 +414,7 @@ describe("RunReport metric information", () => {
   });
 
   it("omits empty normalizer boilerplate from agent report details", async () => {
-    const agentResult: RunResult = {
+    const agentResult: RunResultDetail = {
       ...result(0, "search", 1),
       details: {
         sample: {
@@ -406,8 +433,127 @@ describe("RunReport metric information", () => {
     render(<RunReport workspaceId="workspace-1" runId="run-1" />);
 
     await screen.findByText("RAG benchmark");
-    fireEvent.click(screen.getByText("Result metadata"));
-    expect(screen.getByText("Agent trace")).toBeInTheDocument();
+    fireEvent.click(await screen.findByText("Result metadata"));
+    expect(await screen.findByText("Agent trace")).toBeInTheDocument();
     expect(screen.queryByText("Details")).not.toBeInTheDocument();
+  });
+
+  it("shows in-flight work as pending, not as a failure", async () => {
+    const runningRun: Run = {
+      ...run,
+      status: "running",
+      metric_config: {metrics: [{key: toxicity.key, threshold: 0.5}]},
+      summaries: [],
+    };
+    const calling: RunResultDetail = {
+      ...result(0, "calling", null),
+      actual: null,
+      scores: {},
+      latency_ms: null,
+      in_progress: true,
+    };
+    const scoring: RunResultDetail = {
+      ...result(1, "scoring", null),
+      scores: {
+        [toxicity.key]: {score: null, reason: null, passed: null, error: null, in_progress: true},
+      },
+    };
+    mockReportApi(Promise.resolve([toxicity]), runningRun, [calling, scoring]);
+    render(<RunReport workspaceId="workspace-1" runId="run-1" />);
+
+    expect(await screen.findByText("Calling endpoint…")).toBeInTheDocument();
+    expect(screen.getByText("Scoring…")).toBeInTheDocument();
+  });
+});
+
+describe("RunReport polling and paging", () => {
+  const running: Run = {...run, status: "running", progress_done: 1, progress_total: 3};
+
+  it("refetches rows only when the run progresses, and keeps polling after a failure", async () => {
+    vi.useFakeTimers();
+    const runs = [
+      Promise.resolve(running),
+      Promise.reject(new Error("Gateway timeout")),
+      Promise.resolve(running),
+      Promise.resolve({...running, status: "completed", progress_done: 3} as Run),
+    ];
+    runs[1].catch(() => undefined);
+    mockedApi.mockImplementation((path: string) => {
+      if (path === "/api/metrics") return Promise.resolve([metric]) as never;
+      if (path.includes("/results?")) return Promise.resolve(resultPage([result(0, "first", 0.9)])) as never;
+      return (runs.shift() ?? Promise.resolve(running)) as never;
+    });
+    const resultCalls = () => mockedApi.mock.calls.filter(([path]) => path.includes("/results?")).length;
+    render(<RunReport workspaceId="workspace-1" runId="run-1" />);
+
+    await act(async () => {});
+    expect(screen.getByText("1/3 rows")).toBeInTheDocument();
+    expect(resultCalls()).toBe(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(screen.getByText("Gateway timeout")).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(screen.queryByText("Gateway timeout")).not.toBeInTheDocument();
+    expect(resultCalls()).toBe(1); // same progress: no new rows to fetch
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(screen.getByText("3/3 rows")).toBeInTheDocument();
+    expect(resultCalls()).toBe(2);
+  });
+
+  it("shows the server message when cancel fails and reloads the run", async () => {
+    const user = userEvent.setup();
+    const finished = {...running, status: "completed", progress_done: 3} as Run;
+    let runCalls = 0;
+    mockedApi.mockImplementation((path: string, init?: RequestInit) => {
+      if (path === "/api/metrics") return Promise.resolve([metric]) as never;
+      if (path.includes("/results?")) return Promise.resolve(resultPage([])) as never;
+      if (path.endsWith("/cancel")) return Promise.reject(new Error("Run is already finished")) as never;
+      runCalls += 1;
+      return Promise.resolve(runCalls === 1 && !init ? running : finished) as never;
+    });
+    render(<RunReport workspaceId="workspace-1" runId="run-1" />);
+
+    await user.click(await screen.findByRole("button", {name: "Cancel"}));
+
+    expect(await screen.findByText("Run is already finished")).toBeInTheDocument();
+    expect(await screen.findByText("completed")).toBeInTheDocument();
+    expect(screen.queryByRole("button", {name: "Cancel"})).not.toBeInTheDocument();
+  });
+
+  it("pages through rows and asks the server for failures only", async () => {
+    const user = userEvent.setup();
+    mockedApi.mockImplementation((path: string) => {
+      if (path === "/api/metrics") return Promise.resolve([metric]) as never;
+      if (path.includes("/results?")) {
+        const offset = Number(new URLSearchParams(path.split("?")[1]).get("offset"));
+        return Promise.resolve({
+          ...resultPage([result(offset, `row ${offset}`, 0.9)], 250),
+          offset,
+        }) as never;
+      }
+      return Promise.resolve(run) as never;
+    });
+    render(<RunReport workspaceId="workspace-1" runId="run-1" />);
+
+    expect(await screen.findByText("Rows 1–100 of 250")).toBeInTheDocument();
+    expect(screen.getByRole("button", {name: "Previous"})).toBeDisabled();
+    await user.click(screen.getByRole("button", {name: "Next"}));
+    expect(await screen.findByText("row 100")).toBeInTheDocument();
+    expect(screen.getByText("Rows 101–200 of 250")).toBeInTheDocument();
+
+    await user.click(screen.getByLabelText("Failures only"));
+    await waitFor(() =>
+      expect(mockedApi).toHaveBeenLastCalledWith(
+        "/api/workspaces/workspace-1/runs/run-1/results?limit=100&offset=0&failures_only=true",
+      ),
+    );
   });
 });

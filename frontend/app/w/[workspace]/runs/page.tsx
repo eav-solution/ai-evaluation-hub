@@ -20,11 +20,15 @@ export default function RunsPage() {
         const rows = await api<Run[]>(`/api/workspaces/${workspace}/runs`);
         if (stopped) return;
         setRuns(rows);
+        setError("");
         if (rows.some((run) => ["pending", "running"].includes(run.status))) {
           timer = setTimeout(refresh, 2000);
         }
       } catch (reason) {
+        if (stopped) return;
         setError(reason instanceof Error ? reason.message : "Could not load runs");
+        // One failed refresh must not stop polling: try again a little later.
+        timer = setTimeout(refresh, 5000);
       }
     }
     refresh();

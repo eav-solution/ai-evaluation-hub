@@ -1,7 +1,9 @@
-from app.evals.base import EvalRow, JudgeConfig, MetricScore
+from math import isnan
+
+from app.evals.base import EvalRow, JudgeConfig, MetricScore, MetricScoringError
 from app.evals.judges import ragas_embeddings, ragas_llm, usage_snapshot
 
-# Scored with embeddings only (the embedding connection rides on the judge).
+# Scored with embeddings only: no judge LLM is built.
 _EMBEDDING_ONLY = {"semantic_similarity"}
 # A lower score is better, so a row passes at or below the threshold.
 _LOWER_IS_BETTER = {"noise_sensitivity"}
@@ -34,7 +36,7 @@ def _make_metric(name: str, judge: JudgeConfig | None, config: dict | None = Non
     metrics = {
         "faithfulness": lambda: Faithfulness(llm),
         "answer_relevancy": lambda: AnswerRelevancy(llm, ragas_embeddings(judge)),
-        "context_relevance": lambda: ContextRelevance(llm),
+        "context_relevance": lambda: _both_ratings(ContextRelevance(llm, max_retries=1)),
         "context_precision": lambda: ContextPrecisionWithReference(llm),
         "context_recall": lambda: ContextRecall(llm),
         "factual_correctness": lambda: FactualCorrectness(
@@ -51,13 +53,27 @@ def _make_metric(name: str, judge: JudgeConfig | None, config: dict | None = Non
         raise ValueError(f"Unknown Ragas metric: {name}") from exc
 
 
+def _both_ratings(metric):
+    """Context Relevance averages two judge ratings but upstream keeps the
+    score when one of them failed; a half-judged row must not pass."""
+
+    def average(first: float, second: float) -> float:
+        if isnan(first) or isnan(second):
+            raise ValueError("Context relevance judge did not return both ratings")
+        return (first + second) / 2.0
+
+    metric._average_scores = average
+    return metric
+
+
 def _tool_call_inputs(row) -> dict:
     from ragas.messages import AIMessage, HumanMessage, ToolCall
 
     if not row.expected_tools:
         raise ValueError("Tool Call F1 needs at least one expected tool")
-    # An expected tool given by name only (no arguments) means "any arguments":
-    # borrow them from a call of that name so the exact-match comparison holds.
+    # An expected tool given by name only (arguments None) means "any
+    # arguments": borrow them from a call of that name so the exact-match
+    # comparison holds. Explicit arguments, {} included, must match exactly.
     called_args = {}
     for tool in row.tools_called:
         called_args.setdefault(tool.name, tool.arguments)
@@ -75,7 +91,11 @@ def _tool_call_inputs(row) -> dict:
         "reference_tool_calls": [
             ToolCall(
                 name=tool.name,
-                args=tool.arguments or called_args.get(tool.name, {}),
+                args=(
+                    called_args.get(tool.name, {})
+                    if tool.arguments is None
+                    else tool.arguments
+                ),
             )
             for tool in row.expected_tools
         ],
@@ -177,7 +197,12 @@ def score_metric(
     # Inputs first: a sample missing its data fails before a judge client is built.
     inputs = _INPUTS[name](row)
     metric = _make_metric(name, judge, config)
-    result = metric.score(**inputs)
+    try:
+        result = metric.score(**inputs)
+    except Exception as exc:
+        raise MetricScoringError(
+            str(exc), *usage_snapshot(getattr(metric, "llm", None))
+        ) from exc
     threshold = (config or {}).get("threshold")
     # Float roundoff (1.0000000000000002, 0.9999999999) must not fail a
     # perfect result; real out-of-range values still fail the range check.

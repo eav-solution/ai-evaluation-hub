@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.deps import get_workspace
-from app.endpoints import EndpointConfig, call_endpoint
+from app.endpoints import EndpointConfig, call_endpoint, redact_urls
 from app.evals.base import EvalRow
 from app.models import Workspace
 
@@ -41,7 +41,7 @@ def test_endpoint(
             retries=0,
         )
     except (httpx.HTTPError, ValueError) as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        raise HTTPException(status_code=502, detail=redact_urls(str(exc))) from exc
     return {
         "raw_response": payload,
         "extracted_answer": answer,

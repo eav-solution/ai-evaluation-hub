@@ -28,18 +28,23 @@ export function missingRequirements(
   if (fields.has("contexts")) {
     fields.add("retrieval_contexts");
   }
+  // A conversation sent to an endpoint comes from the dataset, so its turns
+  // must be mapped there; a turns response mapping cannot stand in.
+  const sampleFields = metric.sample_kind === "conversation" ? new Set(fields) : fields;
   Object.entries(responseMappings).forEach(([field, path]) => {
     if (path.trim()) fields.add(field);
   });
   return Array.from(
     new Set([
-      ...sampleRequirements.filter((field) => !fields.has(field)),
+      ...sampleRequirements.filter((field) => !sampleFields.has(field)),
       ...missingMetricRequirements(metric, fields, config),
     ]),
   );
 }
 
 const categoryLabels = {rag: "RAG", agentic: "Agentic", general: "General"};
+// Judge-scored evaluations above this count get a cost warning before launch.
+const HIGH_VOLUME_JUDGE_EVALUATIONS = 1000;
 
 function title(value: string) {
   return value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -63,6 +68,8 @@ export function RunWizard({
   const [selected, setSelected] = useState<string[]>([]);
   const [metricConfigs, setMetricConfigs] = useState<Record<string, Record<string, unknown>>>({});
   const [configValidity, setConfigValidity] = useState<Record<string, boolean>>({});
+  // Bumped when a preset replaces every config, so config editors drop their drafts.
+  const [configEpoch, setConfigEpoch] = useState(0);
   const [activeMetric, setActiveMetric] = useState<Metric | null>(null);
   const [presets, setPresets] = useState<MetricPreset[]>([]);
   const [activeCategory, setActiveCategory] = useState<Metric["category"]>(
@@ -136,6 +143,12 @@ export function RunWizard({
   const selectedResources = new Set(selectedMetrics.flatMap((metric) => metric.resources));
   const needsJudge = selectedMetrics.length === 0 || selectedResources.has("judge");
   const needsEmbedding = selectedResources.has("embedding");
+  const rowCount = dataset?.row_count ?? 0;
+  const resourceMix = (["judge", "embedding", "multimodal"] as const)
+    .map((resource) => [resource, selectedMetrics.filter((metric) => metric.resources.includes(resource)).length] as const)
+    .filter(([, count]) => count > 0);
+  const judgeEvaluations =
+    rowCount * selectedMetrics.filter((metric) => metric.resources.includes("judge")).length;
   const endpointSampleKind = selectedSampleKind ??
     (activeCategory === "agentic" ? "agent_trace" : "single_turn");
   const needsAgentToolMappings = selectedMetrics.length === 0 || selectedMetrics.some(
@@ -346,6 +359,7 @@ export function RunWizard({
     setSelected([...preset.metric_keys]);
     setMetricConfigs(nextConfigs);
     setConfigValidity(nextValidity);
+    setConfigEpoch((current) => current + 1);
   }
 
   async function launch(event: FormEvent) {
@@ -371,10 +385,9 @@ export function RunWizard({
           name,
           mode,
           metrics: selected.map((key) => ({key, config: metricConfigs[key] ?? {}})),
-          judge: needsJudge
+          judge: needsJudge || needsEmbedding
             ? {
-                connection_id: connectionId,
-                model,
+                ...(needsJudge ? {connection_id: connectionId, model} : {}),
                 embedding_connection_id: needsEmbedding ? embeddingConnectionId : null,
                 embedding_model: needsEmbedding ? embeddingModel : null,
               }
@@ -555,6 +568,7 @@ export function RunWizard({
                     {metric.display_name} <small>{metric.framework}</small>
                   </h4>
                   <MetricConfigForm
+                    key={configEpoch}
                     metric={metric}
                     value={metricConfigs[key] ?? metric.default_config}
                     onChange={(config) =>
@@ -601,7 +615,7 @@ export function RunWizard({
                   <input
                     value={turnsJsonpath}
                     onChange={(event) => setTurnsJsonpath(event.target.value)}
-                    placeholder="$.turns"
+                    placeholder="$.turns (optional)"
                   />
                 </label>
                 <label className="wide">
@@ -745,6 +759,23 @@ export function RunWizard({
             />
             This model accepts images
           </label>
+        )}
+        {dataset && selectedMetrics.length > 0 && (
+          <p className="muted">
+            Volume: {rowCount.toLocaleString("en-US")} rows × {selectedMetrics.length} metric
+            {selectedMetrics.length === 1 ? "" : "s"} ={" "}
+            {(rowCount * selectedMetrics.length).toLocaleString("en-US")} evaluations ·{" "}
+            {resourceMix.length
+              ? resourceMix.map(([resource, count]) => `${count} ${resource}`).join(", ")
+              : "no model calls"}
+            {mode === "endpoint" && ` · ${rowCount.toLocaleString("en-US")} endpoint requests`}
+          </p>
+        )}
+        {judgeEvaluations >= HIGH_VOLUME_JUDGE_EVALUATIONS && (
+          <p className="notice" role="status">
+            <strong>High volume:</strong> about {judgeEvaluations.toLocaleString("en-US")} judge-scored
+            evaluations, each at least one paid model call. Consider trying a smaller dataset first.
+          </p>
         )}
         {error && <p className="notice error">{error}</p>}
         <button

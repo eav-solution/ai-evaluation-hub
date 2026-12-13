@@ -38,6 +38,14 @@ def list_workspaces(
         db.query(Workspace, Membership.role)
         .join(Membership, Membership.workspace_id == Workspace.id)
         .filter(Membership.user_id == user.id)
+        # Stable default: the user's own workspaces first (their registration
+        # one is the oldest membership), then the rest, oldest first.
+        # ponytail: memberships carry no timestamp; add one if joins must sort.
+        .order_by(
+            (Workspace.owner_id == user.id).desc(),
+            Workspace.created_at,
+            Workspace.id,
+        )
         .all()
     )
     return [WorkspaceOut(id=ws.id, name=ws.name, role=role) for ws, role in rows]

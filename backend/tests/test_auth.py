@@ -52,3 +52,18 @@ def test_login_wrong_password_401(client):
 
 def test_me_without_token_401(client):
     assert client.get("/api/me").status_code == 401
+
+
+def test_register_rejects_password_over_72_bytes(client):
+    # 37 two-byte characters: 37 characters, 74 UTF-8 bytes.
+    resp = client.post(
+        "/api/auth/register",
+        json={"email": "long@example.com", "password": "é" * 37},
+    )
+    assert resp.status_code == 422
+    assert "72 bytes" in resp.text
+    ok = client.post(
+        "/api/auth/register",
+        json={"email": "ok@example.com", "password": "é" * 36},
+    )
+    assert ok.status_code == 201

@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     allow_private_endpoints: bool = False
     endpoint_timeout_seconds: float = 60
     endpoint_retries: int = 2
+    endpoint_max_response_bytes: int = 10 * 1024 * 1024
     max_document_bytes: int = 20 * 1024 * 1024
     max_document_expanded_bytes: int = 100 * 1024 * 1024
     max_document_pages: int = 2000

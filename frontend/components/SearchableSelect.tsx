@@ -63,6 +63,15 @@ export function SearchableSelect({
           value={query}
           placeholder="Search models"
           onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            // Enter picks the first match instead of submitting the surrounding form.
+            if (event.key !== "Enter") return;
+            event.preventDefault();
+            if (filtered[0]) {
+              onChange(filtered[0]);
+              setOpen(false);
+            }
+          }}
         />
         {filtered.length > 0 ? (
           <ul className="searchable-options" role="listbox">

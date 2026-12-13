@@ -1,5 +1,6 @@
 import ipaddress
 import json
+import re
 import socket
 import time
 import urllib.request
@@ -28,6 +29,9 @@ _STRUCTURED_RESPONSE_FIELDS = {
     "turns",
     "mcp_events",
 }
+
+
+_PLACEHOLDER = re.compile(r"\{\{\w+\}\}")
 
 
 def render_template(template, row: EvalRow):
@@ -64,12 +68,16 @@ def render_template(template, row: EvalRow):
         return template
     if template in values:
         return values[template]
-    for placeholder, value in values.items():
-        replacement = (
-            json.dumps(value) if isinstance(value, (dict, list)) else str(value or "")
-        )
-        template = template.replace(placeholder, replacement)
-    return template
+
+    # One pass over the original template, so placeholder text inside inserted
+    # dataset values (e.g. an input containing "{{expected_output}}") stays literal.
+    def replace(match: re.Match) -> str:
+        if match.group(0) not in values:
+            return match.group(0)
+        value = values[match.group(0)]
+        return json.dumps(value) if isinstance(value, (dict, list)) else str(value or "")
+
+    return _PLACEHOLDER.sub(replace, template)
 
 
 def extract_answer(payload, expression: str) -> str:
@@ -217,16 +225,62 @@ def safe_transport(url: str, *, async_: bool = False):
     return pinned_transport(parsed.hostname, addresses[0], async_=async_)
 
 
-def _request(method: str, url: str, headers: dict[str, str], body):
+def _request(method: str, url: str, headers: dict[str, str], body) -> httpx.Response:
+    """One request with a total deadline (resolution and transfer) and a cap on
+    the decoded body size. The deadline is checked after each chunk and every
+    network wait is capped by the time left at the start, so a slow-dripping
+    server is cut off within about twice the deadline at worst. Parsing is
+    bounded by the size cap."""
+    deadline = time.monotonic() + settings.endpoint_timeout_seconds
+
+    def remaining() -> float:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise httpx.TimeoutException(
+                f"Endpoint did not respond within {settings.endpoint_timeout_seconds:g} seconds"
+            )
+        return left
+
     transport = safe_transport(url)
     with httpx.Client(transport=transport, follow_redirects=False) as client:
-        return client.request(
-            method,
-            url,
-            headers=headers,
-            json=body,
-            timeout=settings.endpoint_timeout_seconds,
-        )
+        with client.stream(
+            method, url, headers=headers, json=body, timeout=remaining()
+        ) as response:
+            content = bytearray()
+            for chunk in response.iter_bytes():
+                content += chunk
+                if len(content) > settings.endpoint_max_response_bytes:
+                    raise ValueError(
+                        "Endpoint response exceeds "
+                        f"{settings.endpoint_max_response_bytes} bytes"
+                    )
+                remaining()
+    # Decoded already, so no content-encoding header goes with it.
+    return httpx.Response(
+        response.status_code, content=bytes(content), request=response.request
+    )
+
+
+def _retryable(exc: httpx.HTTPError) -> bool:
+    """Network errors and 408, 429 and 5xx answers may pass; other 4xx will not."""
+    if not isinstance(exc, httpx.HTTPStatusError):
+        return True
+    status = exc.response.status_code
+    return status in (408, 429) or status >= 500
+
+
+_URL = re.compile(r"https?://[^\s'\"<>]+")
+
+
+def redact_urls(text: str) -> str:
+    """Drop credentials, query and fragment from every URL in `text`."""
+
+    def clean(match: re.Match) -> str:
+        parsed = urlparse(match.group(0))
+        host = parsed.netloc.rpartition("@")[2]
+        return f"{parsed.scheme}://{host}{parsed.path}"
+
+    return _URL.sub(clean, text)
 
 
 def call_endpoint(
@@ -253,8 +307,8 @@ def call_endpoint(
         try:
             response = _request(method, url, headers, body)
             response.raise_for_status()
-        except httpx.HTTPError:
-            if attempt >= max_retries:
+        except httpx.HTTPError as exc:
+            if attempt >= max_retries or not _retryable(exc):
                 raise
             time.sleep(2**attempt)
             continue

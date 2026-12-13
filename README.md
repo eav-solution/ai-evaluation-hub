@@ -17,7 +17,7 @@ The core loop: upload a dataset, map its columns, pick metrics, launch an evalua
 - **Two answer sources**: answers already in the dataset, or a live endpoint the run calls per input.
 - **Reports** with per-metric summaries, score distributions, per-row evidence, and HTML, CSV, and JSON exports.
 - **Public Benchmarks**: a curated catalog of provider-published scores, every entry linked to its first-party source.
-- **Private Benchmarks**: your own runs of the same benchmarks, compared with the published scores.
+- **Private Benchmarks**: a catalog of benchmark results produced outside the hub and checked into this repository, shown to every signed-in user beside the published scores. It is not your run history.
 
 ## Run locally
 

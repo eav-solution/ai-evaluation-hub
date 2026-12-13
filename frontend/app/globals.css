@@ -115,6 +115,7 @@ small { font-size: 12px; }
 .app-shell { display: grid; min-height: 100vh; grid-template-columns: 212px minmax(0, 1fr); }
 .sidebar { position: sticky; top: 0; display: flex; height: 100vh; flex-direction: column; border-right: 1px solid var(--line); background: var(--surface); color: var(--muted); padding: 20px 14px; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 24px; color: var(--ink); font-size: 15px; font-weight: 720; letter-spacing: -.01em; }
+.workspace-switcher { margin: 0 8px 20px; }
 .sidebar nav { display: grid; gap: 18px; }
 .sidebar .nav-group { display: grid; gap: 3px; }
 .sidebar .nav-group-label { margin: 0; padding: 0 10px 4px; color: var(--ink); font-size: 11.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
@@ -151,6 +152,7 @@ small { font-size: 12px; }
 .mapping-group legend { margin-bottom: 8px; color: var(--primary-text); font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; }
 .mapping-grid, .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin-bottom: 2px; }
 .table-wrap { max-width: 100%; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+.context-entries textarea + textarea { margin-top: 6px; }
 table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 th, td { border-bottom: 1px solid var(--line-soft); padding: 11px 12px; text-align: left; vertical-align: top; }
 th { background: var(--surface-2); color: var(--muted); font-size: 11px; font-weight: 750; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; }
@@ -385,6 +387,7 @@ dialog.benchmark-info-modal::backdrop { background: rgba(24, 24, 38, .42); }
   .sidebar .nav-group-label { display: none; }
   .sidebar nav a { text-align: center; }
   .sidebar .logout { grid-column: 2; grid-row: 1; margin: 0; white-space: nowrap; }
+  .workspace-switcher { grid-column: 1 / -1; margin: 0; }
   .workspace-main { padding: 26px 16px; }
   .page-header, .run-row { align-items: stretch; flex-direction: column; }
   .upload-zone { grid-template-columns: 1fr; }

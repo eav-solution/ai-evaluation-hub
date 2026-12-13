@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.deps import get_current_user, get_db
@@ -14,6 +14,17 @@ class Credentials(BaseModel):
     password: str = Field(min_length=8)
 
 
+class NewCredentials(Credentials):
+    @field_validator("password")
+    @classmethod
+    def _bcrypt_limit(cls, value: str) -> str:
+        # bcrypt ignores everything after 72 bytes. Login keeps accepting
+        # longer passwords so accounts hashed before this check still work.
+        if len(value.encode()) > 72:
+            raise ValueError("Password must be at most 72 bytes (UTF-8)")
+        return value
+
+
 class TokenOut(BaseModel):
     access_token: str
     token_type: str = "bearer"
@@ -25,7 +36,7 @@ class MeOut(BaseModel):
 
 
 @router.post("/auth/register", status_code=201)
-def register(body: Credentials, db: Session = Depends(get_db)) -> TokenOut:
+def register(body: NewCredentials, db: Session = Depends(get_db)) -> TokenOut:
     if db.query(User).filter_by(email=body.email).first():
         raise HTTPException(status_code=409, detail="Email already registered")
     user = User(email=body.email, password_hash=hash_password(body.password))

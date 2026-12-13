@@ -43,8 +43,8 @@ def _one_row_run(db, *, name="One row"):
     return run
 
 
-def test_eval_row_keeps_trusted_and_retrieval_contexts_distinct():
-    from app.tasks import _eval_row
+def test_normalizer_keeps_trusted_and_retrieval_contexts_distinct():
+    from app.evals.normalizers import normalize_sample
 
     source = {
         "prompt": "question",
@@ -52,7 +52,8 @@ def test_eval_row_keeps_trusted_and_retrieval_contexts_distinct():
         "facts": "trusted",
         "documents": '["retrieved one", "retrieved two"]',
     }
-    row = _eval_row(
+    row = normalize_sample(
+        "single_turn",
         source,
         {
             "input": "prompt",
@@ -64,7 +65,8 @@ def test_eval_row_keeps_trusted_and_retrieval_contexts_distinct():
     assert row.context == ["trusted"]
     assert row.retrieval_contexts == ["retrieved one", "retrieved two"]
 
-    legacy = _eval_row(
+    legacy = normalize_sample(
+        "single_turn",
         source,
         {
             "input": "prompt",
@@ -454,6 +456,8 @@ def test_recovery_resumes_without_repeating_interrupted_metric(db, monkeypatch):
     db.expire_all()
     checkpoint = db.query(RunResult).filter_by(run_id=run.id).one()
     assert checkpoint.scores["test.score"]["in_progress"] is True
+    # Pending, not failed: only recovery or cancel writes the interruption.
+    assert checkpoint.scores["test.score"]["error"] is None
     stored_run = db.get(Run, run.id)
     stored_run.heartbeat_at = datetime.now(timezone.utc) - timedelta(hours=1)
     db.commit()
@@ -493,3 +497,206 @@ def test_recover_stale_evaluation_run_requeues_outbox(db, monkeypatch):
     assert stored_run.heartbeat_at is None
     assert event.payload == {"run_id": run.id}
     assert dispatched == [event.id]
+
+
+def _score_adapter(scorer):
+    from app.evals.base import CallableAdapter
+
+    return CallableAdapter(
+        key="test.score",
+        framework="test",
+        display_name="Score",
+        description="Score",
+        requires=frozenset(),
+        scorer=scorer,
+    )
+
+
+def test_stale_worker_cannot_commit_score_after_takeover(
+    db, monkeypatch, wait_for_lock_wait
+):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app import storage, tasks
+    from app.db import SessionLocal
+    from app.evals.base import MetricScore
+    from app.models import Run, RunResult, RunSummary
+
+    run = _one_row_run(db, name="Takeover")
+    run_id = run.id
+    monkeypatch.setattr(
+        storage, "get_object", lambda key: b'[{"prompt":"one","answer":"a"}]'
+    )
+    takeover = {}
+
+    def score(row, judge, config):
+        # Another worker takes the run over (attempt 2) while this one
+        # scores; its transaction holds the run row until the test commits.
+        other = SessionLocal()
+        other.query(Run).filter_by(id=run_id).update(
+            {Run.attempt: Run.attempt + 1}, synchronize_session=False
+        )
+        takeover["session"] = other
+        return MetricScore("test.score", 0.9, "stale", True)
+
+    monkeypatch.setattr(tasks, "METRICS", {"test.score": _score_adapter(score)})
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        worker = executor.submit(tasks.evaluate_run.run, run_id)
+        wait_for_lock_wait()
+        takeover["session"].commit()
+        takeover["session"].close()
+        worker.result(timeout=10)
+
+    db.expire_all()
+    stored = db.get(Run, run_id)
+    result = db.query(RunResult).filter_by(run_id=run_id).one()
+    assert (stored.status, stored.attempt) == ("running", 2)
+    assert result.scores["test.score"]["score"] is None
+    assert db.query(RunSummary).filter_by(run_id=run_id).count() == 0
+
+
+def test_finish_run_discards_pending_writes_when_ownership_lost(db):
+    from app import tasks
+    from app.models import Run, RunSummary
+
+    run = _one_row_run(db, name="Lost owner")
+    run.status = "running"
+    run.attempt = 2
+    db.commit()
+    db.add(
+        RunSummary(
+            workspace_id=run.workspace_id,
+            run_id=run.id,
+            metric_key="test.score",
+            mean=1.0,
+            min=1.0,
+            max=1.0,
+            p50=1.0,
+        )
+    )
+
+    assert tasks._finish_run(db, run.id, 1, {Run.status: "completed"}) is False
+
+    db.expire_all()
+    assert db.get(Run, run.id).status == "running"
+    assert db.query(RunSummary).filter_by(run_id=run.id).count() == 0
+
+
+def test_heartbeat_refreshes_only_for_owning_attempt(db):
+    import time
+    from datetime import datetime, timedelta, timezone
+
+    from app import tasks
+    from app.models import Run
+
+    run = _one_row_run(db, name="Heartbeat")
+    stale = datetime.now(timezone.utc) - timedelta(hours=1)
+    run.status = "running"
+    run.attempt = 1
+    run.heartbeat_at = stale
+    db.commit()
+
+    with tasks._heartbeat_while_scoring(run.id, 1, 0.01):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            db.expire_all()
+            if db.get(Run, run.id).heartbeat_at > stale:
+                break
+            time.sleep(0.01)
+    assert db.get(Run, run.id).heartbeat_at > stale
+
+    db.get(Run, run.id).heartbeat_at = stale
+    db.commit()
+    with tasks._heartbeat_while_scoring(run.id, 2, 0.01):
+        time.sleep(0.05)
+    db.expire_all()
+    assert db.get(Run, run.id).heartbeat_at == stale
+
+
+def test_failed_metric_still_records_cost(db, monkeypatch):
+    from app import storage, tasks
+    from app.evals.base import MetricScoringError
+    from app.models import RunResult
+
+    run = _one_row_run(db, name="Failed metric cost")
+    monkeypatch.setattr(
+        storage, "get_object", lambda key: b'[{"prompt":"one","answer":"a"}]'
+    )
+
+    def score(row, judge, config):
+        raise MetricScoringError(
+            "truncated", {"input_tokens": 5, "output_tokens": 0}, 0.002
+        )
+
+    monkeypatch.setattr(tasks, "METRICS", {"test.score": _score_adapter(score)})
+    tasks.evaluate_run.run(run.id)
+
+    db.expire_all()
+    result = db.query(RunResult).filter_by(run_id=run.id).one()
+    assert result.scores["test.score"]["error"] == "truncated"
+    assert result.usage == {"input_tokens": 5, "output_tokens": 0}
+    assert result.estimated_cost == 0.002
+
+
+def test_progress_counts_each_row_once(db, monkeypatch):
+    import json
+
+    from app import storage, tasks
+    from app.evals.base import MetricScore
+    from app.models import Run
+
+    run = _one_row_run(db, name="Progress")
+    rows = [{"prompt": f"q{index}", "answer": "a"} for index in range(30)]
+    monkeypatch.setattr(storage, "get_object", lambda key: json.dumps(rows).encode())
+    monkeypatch.setattr(
+        tasks,
+        "METRICS",
+        {
+            "test.score": _score_adapter(
+                lambda row, judge, config: MetricScore("test.score", 1.0, "ok", True)
+            )
+        },
+    )
+    checks = []
+    original = tasks._result_complete
+    monkeypatch.setattr(
+        tasks,
+        "_result_complete",
+        lambda *args: checks.append(1) or original(*args),
+    )
+
+    tasks.evaluate_run.run(run.id)
+
+    db.expire_all()
+    assert db.get(Run, run.id).progress_done == 30
+    # Linear: rescanning every stored row after each row is quadratic (465).
+    assert len(checks) <= 2 * len(rows)
+
+
+def test_recover_pending_run_whose_message_was_lost(db, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from app import tasks
+    from app.models import OutboxEvent, Run
+
+    lost = _one_row_run(db, name="Lost message")
+    lost.created_at = datetime.now(timezone.utc) - timedelta(hours=1)
+    fresh = _one_row_run(db, name="Fresh pending")
+    db.commit()
+    dispatched = []
+    monkeypatch.setattr(tasks, "dispatch_outbox_event", dispatched.append)
+
+    tasks.recover_stale_evaluation_runs()
+    tasks.recover_stale_evaluation_runs()
+
+    db.expire_all()
+    event = db.query(OutboxEvent).filter_by(dedupe_key=f"evaluation:{lost.id}").one()
+    assert event.kind == "evaluate_run"
+    assert event.payload == {"run_id": lost.id}
+    # Queued once: the second pass sees the event still waiting.
+    assert dispatched == [event.id]
+    assert db.get(Run, lost.id).status == "pending"
+    assert (
+        db.query(OutboxEvent).filter_by(dedupe_key=f"evaluation:{fresh.id}").count()
+        == 0
+    )

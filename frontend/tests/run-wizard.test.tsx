@@ -627,6 +627,49 @@ describe("RunWizard", () => {
     expect(missingRequirements(conversationCompleteness)).toEqual(["turns"]);
   });
 
+  it("needs conversation turns from the dataset, not only the endpoint response", () => {
+    expect(
+      missingRequirements(conversationCompleteness, dataset, {turns: "$.turns"}),
+    ).toEqual(["turns"]);
+    expect(missingRequirements(conversationCompleteness, conversationDataset, {})).toEqual([]);
+  });
+
+  it("launches an embedding-only metric without a judge connection", async () => {
+    const similarity: Metric = {
+      ...answerRelevancy,
+      key: "ragas.semantic_similarity",
+      display_name: "Semantic Similarity",
+      resources: ["embedding"],
+    };
+    render(
+      <RunWizard
+        workspaceId="workspace-1"
+        initialDatasets={[dataset]}
+        initialMetrics={[similarity]}
+        initialConnections={[nativeConnection]}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText("Semantic Similarity"));
+    expect(screen.queryByLabelText("LLM Connection")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Embedding Connection"), {
+      target: {value: nativeConnection.id},
+    });
+    fireEvent.click(screen.getByLabelText("Embedding Model"));
+    fireEvent.click(screen.getByRole("option", {name: "text-embedding-3-small"}));
+    fireEvent.click(screen.getByRole("button", {name: "Launch evaluation"}));
+
+    await waitFor(() => {
+      const launchCall = mockedApi.mock.calls.find(
+        ([path, init]) => path === "/api/workspaces/workspace-1/runs" && init,
+      );
+      const payload = JSON.parse(String(launchCall?.[1]?.body));
+      expect(payload.judge).toEqual({
+        embedding_connection_id: nativeConnection.id,
+        embedding_model: "text-embedding-3-small",
+      });
+    });
+  });
+
   it("launches deterministic Agentic metrics without judge controls or payload", async () => {
     render(
       <RunWizard
@@ -954,6 +997,106 @@ describe("RunWizard", () => {
       target: {value: "{"},
     });
     expect(launch).toBeDisabled();
+  });
+
+  it("resets a drafted JSON schema when a preset replaces the config", async () => {
+    const user = userEvent.setup();
+    const defaultSchema = {type: "object", properties: {}, additionalProperties: false};
+    const jsonMetric: Metric = {
+      ...biasMetric,
+      key: "deepeval.json_correctness",
+      display_name: "JSON Correctness",
+      config_schema: {
+        type: "object",
+        properties: {expected_schema: {type: "object", title: "Expected schema"}},
+      },
+      default_config: {expected_schema: defaultSchema},
+    };
+    mockedApi.mockImplementation((path: string) => {
+      if (path === "/api/metrics/presets") {
+        return Promise.resolve([{
+          id: "structured",
+          display_name: "Structured Output",
+          description: "JSON",
+          category: "general",
+          mode_hint: "static",
+          metric_keys: [jsonMetric.key],
+        }]) as never;
+      }
+      return Promise.resolve({id: "run-1"}) as never;
+    });
+    render(
+      <RunWizard
+        workspaceId="workspace-1"
+        initialDatasets={[dataset]}
+        initialMetrics={[jsonMetric]}
+        initialConnections={[nativeConnection]}
+      />,
+    );
+
+    await user.click(screen.getByLabelText("JSON Correctness"));
+    const editor = screen.getByLabelText("Expected schema Advanced JSON");
+    fireEvent.change(editor, {
+      target: {value: '{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}'},
+    });
+    await user.click(await screen.findByRole("button", {name: "Structured Output"}));
+
+    expect(screen.getByLabelText("Expected schema Advanced JSON")).toHaveValue(
+      JSON.stringify(defaultSchema, null, 2),
+    );
+    await user.click(screen.getByLabelText("LLM Model"));
+    await user.click(screen.getByRole("option", {name: "gpt-4.1-mini"}));
+    await user.click(screen.getByRole("button", {name: "Launch evaluation"}));
+    await waitFor(() => {
+      const launchCall = mockedApi.mock.calls.find(
+        ([path, init]) => path === "/api/workspaces/workspace-1/runs" && init,
+      );
+      expect(JSON.parse(String(launchCall?.[1]?.body)).metrics).toEqual([
+        {key: jsonMetric.key, config: {expected_schema: defaultSchema}},
+      ]);
+    });
+  });
+
+  it("shows the evaluation volume and resource mix, warning on high judge volume", async () => {
+    const user = userEvent.setup();
+    const bigDataset = {...dataset, row_count: 5000};
+    render(
+      <RunWizard
+        workspaceId="workspace-1"
+        initialDatasets={[bigDataset]}
+        initialMetrics={[biasMetric, answerRelevancy, deepAnswerRelevancy]}
+        initialConnections={[nativeConnection]}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", {name: "General"}));
+    await user.click(screen.getByLabelText("Bias"));
+    expect(screen.getByText(/5,000 rows × 1 metric = 5,000 evaluations · 1 judge/)).toBeInTheDocument();
+    expect(screen.getByText(/about 5,000 judge-scored/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", {name: "RAG"}));
+    await user.click(screen.getByLabelText("ragas.answer_relevancy"));
+    await user.click(screen.getByLabelText("deepeval.answer_relevancy"));
+    expect(
+      screen.getByText(/5,000 rows × 3 metrics = 15,000 evaluations · 3 judge, 1 embedding/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/about 15,000 judge-scored/)).toBeInTheDocument();
+  });
+
+  it("does not warn about volume for a small run", async () => {
+    const user = userEvent.setup();
+    render(
+      <RunWizard
+        workspaceId="workspace-1"
+        initialDatasets={[dataset]}
+        initialMetrics={[biasMetric]}
+        initialConnections={[nativeConnection]}
+      />,
+    );
+
+    await user.click(screen.getByLabelText("Bias"));
+    expect(screen.getByText(/2 rows × 1 metric = 2 evaluations/)).toBeInTheDocument();
+    expect(screen.queryByText(/High volume/)).not.toBeInTheDocument();
   });
 
   it("offers curated model options for a native connection", () => {

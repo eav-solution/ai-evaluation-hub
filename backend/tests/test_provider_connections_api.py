@@ -146,7 +146,7 @@ def test_patch_key_mutation_contract(client, auth_headers, fake_discovery):
     # replace key
     replaced = client.patch(
         f"/api/workspaces/{ws}/provider-connections/{cid}",
-        json={"api_key": "sk-new-5555"},
+        json={"api_key": "sk-new-key-5555"},
         headers=auth_headers,
     )
     assert replaced.status_code == 200
@@ -285,3 +285,25 @@ def test_nonmember_cannot_access(client, auth_headers):
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 404
+
+
+def test_short_key_has_no_hint(client, auth_headers):
+    ws = _ws(client, auth_headers)
+    resp = client.post(
+        f"/api/workspaces/{ws}/provider-connections",
+        json={"connection_type": "openai", "api_key": "abcd"},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 201
+    assert resp.json()["has_key"] is True
+    assert resp.json()["key_hint"] is None
+
+
+def test_native_connection_name_taken_by_custom_409(client, auth_headers, fake_discovery):
+    ws = _ws(client, auth_headers)
+    custom = {"connection_type": "openai_compatible", "name": "OpenAI", "base_url": "http://h/v1"}
+    assert client.post(f"/api/workspaces/{ws}/provider-connections", json=custom, headers=auth_headers).status_code == 201
+    native = {"connection_type": "openai", "api_key": "sk-native-key-0001"}
+    resp = client.post(f"/api/workspaces/{ws}/provider-connections", json=native, headers=auth_headers)
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "A connection with this name already exists"

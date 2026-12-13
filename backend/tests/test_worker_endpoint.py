@@ -86,7 +86,7 @@ def test_endpoint_worker_continues_after_row_failure(db, monkeypatch):
     def fake_call(config, row, *, encrypted_headers):
         calls.append((row.input, encrypted_headers))
         if row.input == "two":
-            raise RuntimeError("endpoint unavailable")
+            raise RuntimeError("endpoint unavailable at 'https://api.test/x?token=SECRET'")
         return (
             "answer one",
             {
@@ -114,7 +114,8 @@ def test_endpoint_worker_continues_after_row_failure(db, monkeypatch):
     assert scored_rows[0].context == ["trusted fact"]
     assert scored_rows[0].retrieval_contexts == ["retrieved document"]
     assert results[1].actual is None
-    assert results[1].error == "endpoint unavailable"
+    # Query strings can carry secrets; stored errors keep only scheme, host and path.
+    assert results[1].error == "endpoint unavailable at 'https://api.test/x'"
 
     stored_run.status = "pending"
     stored_run.finished_at = None
@@ -203,7 +204,9 @@ def test_endpoint_crash_is_not_replayed_after_recovery(db, monkeypatch):
 
     db.expire_all()
     checkpoint = db.query(RunResult).filter_by(run_id=run.id).one()
-    assert "interrupted" in checkpoint.error.lower()
+    # In flight is pending, not failed, until recovery or cancel decides.
+    assert checkpoint.in_progress is True
+    assert checkpoint.error is None
     stored_run = db.get(Run, run.id)
     stored_run.heartbeat_at = datetime.now(timezone.utc) - timedelta(hours=1)
     db.commit()
@@ -214,9 +217,9 @@ def test_endpoint_crash_is_not_replayed_after_recovery(db, monkeypatch):
     db.expire_all()
     assert calls == ["one"]
     assert db.get(Run, run.id).status == "failed"
-    assert "interrupted" in (
-        db.query(RunResult).filter_by(run_id=run.id).one().error.lower()
-    )
+    recovered = db.query(RunResult).filter_by(run_id=run.id).one()
+    assert recovered.in_progress is False
+    assert "interrupted" in recovered.error.lower()
 
 
 def test_endpoint_is_not_called_once_libraries_changed_mid_run(db, monkeypatch):
@@ -267,3 +270,90 @@ def test_endpoint_is_not_called_once_libraries_changed_mid_run(db, monkeypatch):
 
     assert calls == []
     assert db.query(RunResult).one().error == tasks._LIBRARY_CHANGED
+
+
+def test_endpoint_response_is_snapshotted_with_a_size_cap(db, monkeypatch):
+    import json
+
+    from app import storage, tasks
+    from app.evals.base import CallableAdapter, MetricScore
+    from app.models import Dataset, Run, RunResult, User, Workspace
+
+    user = User(email="endpoint-snapshot@example.com", password_hash="x")
+    db.add(user)
+    db.flush()
+    workspace = Workspace(name="Endpoint snapshot", owner_id=user.id)
+    db.add(workspace)
+    db.flush()
+    dataset = Dataset(
+        workspace_id=workspace.id,
+        name="Prompts",
+        format="json",
+        row_count=2,
+        storage_path=f"datasets/{workspace.id}/prompts.json",
+        schema_map={"input": "prompt"},
+    )
+    db.add(dataset)
+    db.flush()
+    run = Run(
+        workspace_id=workspace.id,
+        dataset_id=dataset.id,
+        name="Endpoint snapshot",
+        mode="endpoint",
+        metric_config={"metrics": [{"key": "test.score"}]},
+        endpoint_config={
+            "url": "https://example.com",
+            "method": "POST",
+            "headers": {},
+            "body_template": {"prompt": "{{input}}"},
+            "response_mappings": {"actual_output": "$.answer"},
+        },
+        judge_config={},
+        definition_snapshot={"schema_map": {"input": "prompt"}},
+    )
+    db.add(run)
+    db.commit()
+    monkeypatch.setattr(
+        storage, "get_object", lambda key: b'[{"prompt":"small"},{"prompt":"big"}]'
+    )
+    monkeypatch.setattr(
+        tasks,
+        "METRICS",
+        {
+            "test.score": CallableAdapter(
+                key="test.score",
+                framework="test",
+                display_name="Score",
+                description="Score",
+                requires=frozenset(),
+                scorer=lambda row, judge, config: MetricScore(
+                    "test.score", 1.0, "ok", True
+                ),
+            )
+        },
+    )
+    payloads = {
+        "small": {"answer": "a", "trace_id": "t-1"},
+        "big": {"answer": "b", "blob": "x" * 500},
+    }
+    monkeypatch.setattr(
+        tasks,
+        "call_endpoint",
+        lambda config, row, *, encrypted_headers: (
+            payloads[row.input]["answer"],
+            payloads[row.input],
+            1.0,
+        ),
+    )
+    monkeypatch.setattr(tasks, "_RESPONSE_SNAPSHOT_MAX_BYTES", 100)
+
+    tasks.evaluate_run.run(run.id)
+    db.expire_all()
+
+    small, big = db.query(RunResult).order_by(RunResult.row_index)
+    # Unmapped evidence (trace_id) survives for audit.
+    assert json.loads(small.response_snapshot["text"]) == payloads["small"]
+    assert small.response_snapshot["truncated"] is False
+    assert big.response_snapshot["truncated"] is True
+    assert big.response_snapshot["byte_size"] == len(json.dumps(payloads["big"]))
+    assert len(big.response_snapshot["text"].encode()) <= 100

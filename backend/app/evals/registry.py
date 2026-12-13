@@ -426,9 +426,8 @@ METRICS = {
             "general",
             "text_quality",
             {"expected_output"},
-            # Only the embedding model scores; runs carry the embedding
-            # connection on the judge settings, so a judge is selected too.
-            {"judge", "embedding"},
+            # Only the embedding model scores; no judge connection is needed.
+            {"embedding"},
         ),
         _adapter(
             "ragas.string_presence",

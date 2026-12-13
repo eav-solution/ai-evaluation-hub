@@ -30,17 +30,24 @@ class SampleMetadata(StrictModel):
 
 class ToolCall(StrictModel):
     name: str = Field(min_length=1)
-    arguments: dict[str, Any] = Field(default_factory=dict)
+    # None only on an expected tool given by name alone: any arguments match.
+    arguments: dict[str, Any] | None = Field(default_factory=dict)
     output: Any = None
     error: str | None = None
 
 
 def _tool_name_shorthand(value):
-    if value is None:
-        return []
     if not isinstance(value, list):
-        return value  # left for list validation to reject
-    return [{"name": item} if isinstance(item, str) else item for item in value]
+        return value  # None stays unset; anything else is left for validation
+    # An expected tool named without arguments matches a call with any.
+    return [
+        {"name": item, "arguments": None}
+        if isinstance(item, str)
+        else {"arguments": None, **item}
+        if isinstance(item, dict)
+        else item
+        for item in value
+    ]
 
 
 RUBRIC_KEYS = tuple(f"score{n}_description" for n in range(1, 6))
@@ -142,8 +149,9 @@ class AgentTraceSample(SampleMetadata):
     input: str
     actual_output: str
     agent_trace: list[AgentTraceEvent] = Field(min_length=1)
-    tools_called: list[ToolCall] = Field(default_factory=list)
-    expected_tools: list[ToolCall] = Field(default_factory=list)
+    # None when the record has no such list; [] when it says there were none.
+    tools_called: list[ToolCall] | None = None
+    expected_tools: list[ToolCall] | None = None
 
     @field_validator("expected_tools", mode="before")
     @classmethod
@@ -165,7 +173,7 @@ class ConversationSample(SampleMetadata):
     @field_validator("expected_tools", mode="before")
     @classmethod
     def tool_name_shorthand(cls, value):
-        return _tool_name_shorthand(value)
+        return _tool_name_shorthand([] if value is None else value)
 
 
 def conversation_input_preview(sample: "ConversationSample") -> str:

@@ -337,8 +337,9 @@ def missing_config(key: str, config: dict | None) -> str | None:
 
 @dataclass(frozen=True)
 class JudgeConfig:
-    provider: str  # 'openai' | 'anthropic' | 'openai_compatible'
-    model: str
+    # 'openai' | 'anthropic' | 'openai_compatible'; None on an embedding-only run.
+    provider: str | None
+    model: str | None
     api_key: str | None
     base_url: str | None = None
     # Embedding connection, resolved independently of the judge LLM connection.
@@ -356,6 +357,20 @@ class MetricScore:
     passed: bool | None
     usage: dict[str, int] | None = None
     estimated_cost: float | None = None
+
+
+class MetricScoringError(ValueError):
+    """A metric failed after spending judge tokens; carries what they cost."""
+
+    def __init__(
+        self,
+        message: str,
+        usage: dict[str, int] | None,
+        estimated_cost: float | None,
+    ) -> None:
+        super().__init__(message)
+        self.usage = usage
+        self.estimated_cost = estimated_cost
 
 
 class MetricAdapter(Protocol):
@@ -483,10 +498,20 @@ class CallableAdapter:
         judge: JudgeConfig | None,
         config: dict | None = None,
     ) -> MetricScore:
+        for required in sorted(self.requirements(config)):
+            # A field the sample left unset fails here, not as a vacuous score
+            # (two missing tool lists would otherwise "match"). Aliased
+            # requirements have scorer-side fallbacks.
+            if required not in self.requirement_aliases and getattr(row, required, "") is None:
+                raise ValueError(f"{self.display_name} needs {required}; this sample has none")
         result = self.scorer(row, judge, config)
         value = float(result.score)
         if not isfinite(value) or not 0.0 <= value <= 1.0:
-            raise ValueError(f"{self.key} must return a finite score in the range 0..1")
+            raise MetricScoringError(
+                f"{self.key} must return a finite score in the range 0..1",
+                result.usage,
+                result.estimated_cost,
+            )
         return MetricScore(
             metric=self.key,
             score=value,

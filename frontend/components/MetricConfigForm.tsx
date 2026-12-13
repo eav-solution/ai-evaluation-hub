@@ -48,6 +48,8 @@ export function MetricConfigForm({
     ),
   );
   const [jsonErrors, setJsonErrors] = useState<Record<string, boolean>>({});
+  // Raw text of list fields, so typing a newline is not trimmed away mid-edit.
+  const [listDrafts, setListDrafts] = useState<Record<string, string>>({});
 
   function update(name: string, next: unknown) {
     onChange({...value, [name]: next});
@@ -115,16 +117,18 @@ export function MetricConfigForm({
             <label key={name}>
               {label}
               <textarea
-                value={((value[name] as string[] | undefined) ?? []).join("\n")}
-                onChange={(event) =>
+                value={listDrafts[name] ?? ((value[name] as string[] | undefined) ?? []).join("\n")}
+                onChange={(event) => {
+                  const draft = event.target.value;
+                  setListDrafts((current) => ({...current, [name]: draft}));
                   update(
                     name,
-                    event.target.value
+                    draft
                       .split("\n")
                       .map((item) => item.trim())
                       .filter(Boolean),
-                  )
-                }
+                  );
+                }}
               />
             </label>
           );

@@ -3,6 +3,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -51,7 +52,10 @@ class ConnectionOut(BaseModel):
 def _out(row: ProviderConnection) -> ConnectionOut:
     key_hint = None
     if row.encrypted_key:
-        key_hint = "…" + decrypt_secret(row.encrypted_key)[-4:]
+        key = decrypt_secret(row.encrypted_key)
+        # Four characters of a short key would reveal most or all of it.
+        if len(key) >= 12:
+            key_hint = "…" + key[-4:]
     return ConnectionOut(
         id=row.id,
         name=row.name,
@@ -115,9 +119,14 @@ def create_connection(
                 status_code=409,
                 detail="A connection for this provider already exists; remove it first",
             )
+        name = (body.name or "").strip() or NATIVE_TYPES[body.connection_type]
+        if _name_taken(db, ws.id, name, exclude_id=None):
+            raise HTTPException(
+                status_code=409, detail="A connection with this name already exists"
+            )
         row = ProviderConnection(
             workspace_id=ws.id,
-            name=body.name.strip() if body.name and body.name.strip() else NATIVE_TYPES[body.connection_type],
+            name=name,
             connection_type=body.connection_type,
             base_url=None,
             encrypted_key=encrypt_secret(body.api_key),
@@ -156,7 +165,14 @@ def create_connection(
         )
 
     db.add(row)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        # A concurrent request took the name or provider slot first.
+        db.rollback()
+        raise HTTPException(
+            status_code=409, detail="A connection with this name or provider already exists"
+        ) from exc
     return _out(row)
 
 

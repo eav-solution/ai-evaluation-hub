@@ -577,6 +577,11 @@ function ReviewTable({
     };
   }, [job.id]);
 
+  function revertBlank(box: HTMLTextAreaElement, saved: string, what: string) {
+    box.value = saved;
+    setError(`${what} cannot be blank; the saved text was restored.`);
+  }
+
   function restoreOrClear(record: GenerationRecord, body: Partial<GenerationRecord>) {
     if (saving.current) return;
     const editKey = `${record.id}:${Object.keys(body).sort().join(",")}`;
@@ -695,7 +700,7 @@ function ReviewTable({
                       disabled={busy || record.deleted}
                       onBlur={(event) => {
                         const question = event.target.value;
-                        if (!question.trim()) return;
+                        if (!question.trim()) return revertBlank(event.target, record.question, "A question");
                         if (question === record.question) {
                           restoreOrClear(record, { question: record.question });
                         } else patch(record, { question });
@@ -709,30 +714,33 @@ function ReviewTable({
                       disabled={busy || record.deleted}
                       onBlur={(event) => {
                         const answer = event.target.value;
-                        if (!answer.trim()) return;
+                        if (!answer.trim()) return revertBlank(event.target, record.answer, "An answer");
                         if (answer === record.answer) {
                           restoreOrClear(record, { answer: record.answer });
                         } else patch(record, { answer });
                       }}
                     />
                   </td>
-                  <td>
-                    <textarea
-                      aria-label={`Contexts ${record.record_index + 1}`}
-                      defaultValue={record.contexts.join("\n")}
-                      disabled={busy || record.deleted}
-                      onBlur={(event) => {
-                        const contexts = event.target.value
-                          .split("\n")
-                          .map((line) => line.trim())
-                          .filter(Boolean);
-                        if (!contexts.length) return;
-                        const unchanged = contexts.length === record.contexts.length
-                          && contexts.every((context, index) => context === record.contexts[index]);
-                        if (unchanged) restoreOrClear(record, { contexts: record.contexts });
-                        else patch(record, { contexts });
-                      }}
-                    />
+                  <td className="context-entries">
+                    {/* One box per context, so text with blank lines stays one context. */}
+                    {record.contexts.map((context, index) => (
+                      <textarea
+                        key={index}
+                        aria-label={`Context ${index + 1} of record ${record.record_index + 1}`}
+                        defaultValue={context}
+                        disabled={busy || record.deleted}
+                        onBlur={(event) => {
+                          if (!event.target.value.trim()) {
+                            return revertBlank(event.target, context, "A context");
+                          }
+                          const cell = event.target.closest("td")!;
+                          const contexts = Array.from(cell.querySelectorAll("textarea"), (box) => box.value);
+                          const unchanged = contexts.every((value, i) => value === record.contexts[i]);
+                          if (unchanged) restoreOrClear(record, { contexts: record.contexts });
+                          else patch(record, { contexts });
+                        }}
+                      />
+                    ))}
                   </td>
                   <td>
                     <button

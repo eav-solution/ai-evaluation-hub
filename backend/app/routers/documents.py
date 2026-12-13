@@ -7,7 +7,6 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
-from starlette.concurrency import run_in_threadpool
 
 from app import storage
 from app.config import settings
@@ -64,7 +63,9 @@ def _get_document(
 
 
 @router.post("", status_code=201)
-async def upload_documents(
+# Sync on purpose: FastAPI runs it in the threadpool, so parsing, storage and
+# database work never block the event loop.
+def upload_documents(
     files: Annotated[list[UploadFile], File()],
     ws: Workspace = Depends(get_workspace),
     db: Session = Depends(get_db),
@@ -83,7 +84,7 @@ async def upload_documents(
                 status_code=422,
                 detail=f"{filename}: file must be PDF, DOCX, TXT, MD, or HTML",
             )
-        data = await file.read(settings.max_document_bytes + 1)
+        data = file.file.read(settings.max_document_bytes + 1)
         if len(data) > settings.max_document_bytes:
             raise HTTPException(status_code=413, detail=f"{filename}: file is too large")
         try:
@@ -102,7 +103,7 @@ async def upload_documents(
                     timeout_seconds=settings.document_parse_timeout_seconds,
                     max_memory_bytes=settings.document_parse_memory_bytes,
                 )
-            text = await run_in_threadpool(extractor, data, format, **limits)
+            text = extractor(data, format, **limits)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=f"{filename}: {exc}") from exc
         chunks = chunk_text(text, settings.generation_chunk_chars)

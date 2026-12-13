@@ -52,6 +52,9 @@ def _annotation(
     if not isinstance(schema, dict):
         raise ValueError(f"{_location(path)} must be an object")
     schema_type = schema.get("type")
+    if not isinstance(schema_type, str):
+        # e.g. ["integer", "null"]: only single types are supported.
+        raise ValueError(f"{_location((*path, 'type'))} must be a single type name")
     if schema_type == "object":
         return _object_model(
             schema,
@@ -128,10 +131,17 @@ def _object_model(
         )
         is_required = property_name in required
         default = ... if is_required else None
-        fields[property_name] = (
+        field_name = property_name
+        if property_name.startswith("_"):
+            # Pydantic fields cannot start with "_"; match the key by alias.
+            field_name = f"aliased{property_name}"
+            while field_name in properties or field_name in fields:
+                field_name += "_"
+        fields[field_name] = (
             annotation,
             Field(
                 default=default,
+                alias=property_name,
                 title=property_schema.get("title"),
                 description=property_schema.get("description"),
             ),

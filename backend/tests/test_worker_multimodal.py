@@ -405,7 +405,10 @@ def test_recovery_hydration_failure_terminalizes_in_progress_metric(
             "actual_output": [{"type": "image", "asset_id": "missing"}],
         }
     ]
-    run, _ = _static_run(db, workspace, rows, object_store)
+    # test.next is still unscored, so the row needs its hydrated sample.
+    run, _ = _static_run(
+        db, workspace, rows, object_store, metric_keys=("test.image", "test.next")
+    )
     db.add(
         RunResult(
             workspace_id=workspace.id,
@@ -442,12 +445,13 @@ def test_recovery_hydration_failure_terminalizes_in_progress_metric(
         tasks,
         "METRICS",
         {
-            "test.image": _adapter(
-                "test.image",
+            key: _adapter(
+                key,
                 lambda *args: (_ for _ in ()).throw(
                     AssertionError("scorer called after hydration failure")
                 ),
             )
+            for key in ("test.image", "test.next")
         },
     )
 
@@ -586,3 +590,71 @@ def test_snapshot_commit_failure_rolls_back_and_attempts_logged_storage_cleanup(
     assert db.rolled_back is True
     assert deleted == [expected_path]
     assert "Failed to clean up image snapshot" in caplog.text
+
+
+def test_recovery_skips_hydration_for_fully_scored_row(
+    db, monkeypatch, object_store
+):
+    from app import tasks
+    from app.models import Run, RunResult
+
+    workspace = _workspace(db, "multimodal-scored@example.com")
+    asset = _asset(db, workspace, object_store, data=b"scored")
+    rows = [
+        {
+            "input": [{"type": "text", "text": "Question"}],
+            "actual_output": [{"type": "image", "asset_id": asset.id}],
+        }
+    ]
+    run, _ = _static_run(db, workspace, rows, object_store)
+    score = {
+        "score": 1.0,
+        "reason": "done",
+        "passed": True,
+        "error": None,
+        "in_progress": False,
+    }
+    db.add(
+        RunResult(
+            workspace_id=workspace.id,
+            run_id=run.id,
+            row_index=0,
+            input="Question",
+            actual="",
+            scores={"test.image": score},
+            details={
+                "sample": {
+                    "kind": "multimodal",
+                    "input": [{"type": "text", "text": "Question"}],
+                    "actual_output": [{"type": "image", "asset_id": asset.id}],
+                    "metadata": {},
+                    "tags": [],
+                    "source": {"row_index": 0},
+                    "normalizer_revision": "1",
+                }
+            },
+        )
+    )
+    db.commit()
+    # Object store outage for the image after the row was fully scored.
+    del object_store[asset.storage_path]
+    monkeypatch.setattr(
+        tasks,
+        "METRICS",
+        {
+            "test.image": _adapter(
+                "test.image",
+                lambda *args: (_ for _ in ()).throw(
+                    AssertionError("completed metric repeated")
+                ),
+            )
+        },
+    )
+
+    tasks.evaluate_run.run(run.id)
+    db.expire_all()
+
+    result = db.query(RunResult).filter_by(run_id=run.id).one()
+    assert result.error is None
+    assert result.scores == {"test.image": score}
+    assert db.get(Run, run.id).status == "completed"

@@ -42,7 +42,7 @@ export function ModelBenchmarkCatalog(): ReactNode {
   const [error, setError] = useState("");
   const [view, setView] = useState<BenchmarkView>("text_code");
   const [filters, setFilters] = useState<ModelFilters>(initialFilters);
-  // "current" = current models only, "all" = current + older, a year = older models released that year only.
+  // "current" = current models only, "all" = current + older, a year = current + older models released that year.
   const [modelSet, setModelSet] = useState("current");
   const [infoBenchmark, setInfoBenchmark] = useState<BenchmarkDefinition | null>(null);
   const [detailSelection, setDetailSelection] = useState<DetailSelection | null>(null);
@@ -79,15 +79,18 @@ export function ModelBenchmarkCatalog(): ReactNode {
   }, [loadCatalog]);
 
   const models = useMemo(() => {
-    if (!catalog) return {current: [], older: [], olderGroups: [], shownCurrent: [], included: []};
+    if (!catalog) return {current: [], older: [], olderGroups: [], selection: modelSet, included: []};
 
     const filtered = filterModels(catalog.models, filters);
     const current = filtered.filter((model) => !isArchived(model));
     const older = sortByReleaseDateDesc(filtered.filter(isArchived));
     const olderGroups = groupByReleaseYear(older);
-    const shownCurrent = modelSet === "current" || modelSet === "all" ? current : [];
-    const shownOlder = modelSet === "current" ? [] : modelSet === "all" ? older : older.filter((model) => releaseYear(model) === modelSet);
-    return {current, older, olderGroups, shownCurrent, included: [...shownCurrent, ...shownOlder]};
+    // A year the other filters emptied falls back to the newest year still listed.
+    const selection = modelSet === "current" || modelSet === "all" || olderGroups.some((group) => group.year === modelSet)
+      ? modelSet
+      : olderGroups[0]?.year ?? "current";
+    const shownOlder = selection === "current" ? [] : selection === "all" ? older : older.filter((model) => releaseYear(model) === selection);
+    return {current, older, olderGroups, selection, included: [...current, ...shownOlder]};
   }, [catalog, filters, modelSet]);
 
   if (loading) return <p className="notice">Loading model benchmarks…</p>;
@@ -106,7 +109,7 @@ export function ModelBenchmarkCatalog(): ReactNode {
   const providerById = new Map(catalog.providers.map((provider) => [provider.id, provider]));
   const providerOf = (model: ModelRecord) =>
     providerById.get(model.provider_id) ?? {id: model.provider_id, display_name: model.provider_id, website: ""};
-  const providerOnlyOlder = modelSet === "current"
+  const providerOnlyOlder = models.selection === "current"
     && filters.providerId !== "all"
     && catalog.models.some((model) => model.provider_id === filters.providerId)
     && catalog.models.filter((model) => model.provider_id === filters.providerId).every(isArchived);
@@ -159,17 +162,13 @@ export function ModelBenchmarkCatalog(): ReactNode {
               onSelectScore: () => setDetailSelection({kind: "score", model, provider, benchmark, score}),
             };
           });
+        // An empty card stays, saying no scores match these filters.
         return {benchmark, rows};
-      })
-      // A card with nothing to rank is noise once a filter or a year narrows the list.
-      .filter((entry) => entry.rows.length > 0);
+      });
   }
 
   const entries = leaderboardEntries();
   const yearOptions = models.olderGroups.map((group) => ({year: group.year, count: group.models.length}));
-  if (modelSet !== "current" && modelSet !== "all" && !yearOptions.some((option) => option.year === modelSet)) {
-    yearOptions.push({year: modelSet, count: 0});
-  }
 
   return (
     <section className="model-benchmark-catalog" aria-label="Public benchmarks">
@@ -194,10 +193,10 @@ export function ModelBenchmarkCatalog(): ReactNode {
         <div className="model-benchmark-filters">
           <label>
             Models
-            <select value={modelSet} onChange={(event) => setModelSet(event.target.value)}>
+            <select value={models.selection} onChange={(event) => setModelSet(event.target.value)}>
               <option value="current">Current ({models.current.length})</option>
               <option value="all">Current + older ({models.current.length + models.older.length})</option>
-              <optgroup label="Older, by release year">
+              <optgroup label="Current + older from">
                 {yearOptions.map((option) => (
                   <option key={option.year} value={option.year}>{option.year} ({option.count})</option>
                 ))}
@@ -245,7 +244,7 @@ export function ModelBenchmarkCatalog(): ReactNode {
         providerOnlyOlder ? null : <p className="model-benchmark-tier-empty" role="status">No models match these filters</p>
       ) : view === "specs" ? (
         <ModelSpecsTable
-          current={[...models.shownCurrent].sort((left, right) => left.display_name.localeCompare(right.display_name))}
+          current={[...models.current].sort((left, right) => left.display_name.localeCompare(right.display_name))}
           older={groupByReleaseYear(models.included.filter(isArchived))}
           providers={catalog.providers}
           onSelectModel={setDetailSelection}

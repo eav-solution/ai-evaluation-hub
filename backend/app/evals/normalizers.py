@@ -5,6 +5,7 @@ from app.evals.base import SampleKind
 from app.evals.samples import (
     AgentTraceSample,
     ConversationSample,
+    ConversationTurn,
     EvaluationSample,
     MultimodalSample,
     SampleSource,
@@ -54,18 +55,29 @@ def _content_blocks(value: Any, field: str, column: str) -> Any:
     return decoded
 
 
+def text_value(value: Any) -> str:
+    """Strings as they are; anything else (a JSON answer) as JSON text."""
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
+def _optional_text(value: Any) -> str | None:
+    return None if value is _MISSING or value is None else text_value(value)
+
+
 def _contexts(value: Any) -> list[str] | None:
     if value is _MISSING or value is None:
         return None
     if isinstance(value, str):
+        if not value.strip():
+            return None  # a blank cell is no context, not one empty context
         try:
             parsed = json.loads(value)
         except json.JSONDecodeError:
             parsed = value
         value = parsed
     if isinstance(value, list):
-        return [str(item) for item in value]
-    return [str(value)]
+        return [text_value(item) for item in value]
+    return [text_value(value)]
 
 
 def _sample_source(source_ref: SampleSource | dict[str, Any] | None) -> SampleSource | None:
@@ -101,23 +113,33 @@ def _conversation_sample(
     )
     metadata = _mapped_value(source, schema_map, "metadata", response_fields)
     tags = _mapped_value(source, schema_map, "tags", response_fields)
-    return ConversationSample(
+    sample = ConversationSample(
         **structured,
-        chatbot_role=(
-            None
-            if chatbot_role is _MISSING or chatbot_role is None
-            else str(chatbot_role)
-        ),
+        chatbot_role=_optional_text(chatbot_role),
         conversation_context=_contexts(conversation_context) or [],
-        expected_outcome=(
-            None
-            if expected_outcome is _MISSING or expected_outcome is None
-            else str(expected_outcome)
-        ),
+        expected_outcome=_optional_text(expected_outcome),
         metadata={} if metadata is _MISSING or metadata is None else metadata,
         tags=[] if tags is _MISSING or tags is None else tags,
         source=_sample_source(source_ref),
     )
+    if "actual_output" in response_fields and "turns" not in response_fields:
+        # A live answer without returned turns is the reply being evaluated:
+        # it replaces the dataset's last assistant reply, or follows a
+        # conversation that ends with the user.
+        turns = list(sample.turns)
+        reply = ConversationTurn(
+            role="assistant", content=text_value(response_fields["actual_output"])
+        )
+        last = next(
+            (i for i in reversed(range(len(turns))) if turns[i].role == "assistant"),
+            None,
+        )
+        if last is None or turns[-1].role == "user":
+            turns.append(reply)
+        else:
+            turns[last] = reply
+        sample.turns = turns
+    return sample
 
 
 def normalize_sample(
@@ -128,6 +150,9 @@ def normalize_sample(
     source_ref: SampleSource | dict[str, Any] | None = None,
 ) -> EvaluationSample:
     response_fields = overrides or {}
+    if "retrieval_contexts" not in schema_map and "contexts" in schema_map:
+        # Legacy name for retrieval contexts; an explicit mapping wins.
+        schema_map = {**schema_map, "retrieval_contexts": schema_map["contexts"]}
     if sample_kind == "conversation":
         return _conversation_sample(
             source,
@@ -162,8 +187,8 @@ def normalize_sample(
         )
 
     common = {
-        "input": str(input_value),
-        "actual_output": str(actual_output),
+        "input": text_value(input_value),
+        "actual_output": text_value(actual_output),
         "source": _sample_source(source_ref),
     }
     if sample_kind == "single_turn":
@@ -180,11 +205,7 @@ def normalize_sample(
                 )
             ),
             **common,
-            expected_output=(
-                None
-                if expected_output is _MISSING or expected_output is None
-                else str(expected_output)
-            ),
+            expected_output=_optional_text(expected_output),
             context=_contexts(
                 _mapped_value(source, schema_map, "context", response_fields)
             ),
@@ -205,7 +226,7 @@ def normalize_sample(
             if value is _MISSING or value is None:
                 if field == "agent_trace":
                     raise ValueError("Mapped agent_trace value is missing")
-                structured[field] = []
+                # Left unset (None): a missing tool list is not an empty one.
                 continue
             column = schema_map.get(field, field)
             structured[field] = _structured_value(value, field, column)

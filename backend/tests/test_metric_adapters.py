@@ -876,7 +876,7 @@ def test_score_metric_releases_registry_even_when_measure_raises(monkeypatch):
     from deepeval.test_case.llm_test_case import _MLLM_IMAGE_REGISTRY
 
     from app.evals import deepeval
-    from app.evals.base import JudgeConfig
+    from app.evals.base import JudgeConfig, MetricScoringError
 
     class ExplodingMetric:
         def __init__(self, **kwargs):
@@ -893,7 +893,7 @@ def test_score_metric_releases_registry_even_when_measure_raises(monkeypatch):
     unrelated = MLLMImage(dataBase64="dW5yZWxhdGVk", mimeType="image/png")
     before = set(_MLLM_IMAGE_REGISTRY)
     try:
-        with pytest.raises(RuntimeError, match="judge failed"):
+        with pytest.raises(MetricScoringError, match="judge failed"):
             deepeval.score_metric(
                 "image_coherence",
                 _hydrated(_multimodal_sample()),
