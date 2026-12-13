@@ -2,9 +2,11 @@ import ipaddress
 import json
 import socket
 import time
+import urllib.request
 from typing import Any, Literal
 from urllib.parse import ParseResult, urlparse
 
+import httpcore
 import httpx
 from jsonpath_ng.ext import parse
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -146,15 +148,85 @@ def _validate_destination(
     return resolved_addresses
 
 
+def _pinned_host(hostname: str) -> str:
+    return hostname.encode("idna").decode("ascii").lower()
+
+
+class PinnedSyncBackend(httpcore.SyncBackend):
+    """Connects `hostname` to the address that was validated, so DNS cannot
+    answer differently between the check and the request. TLS and the Host
+    header still use the hostname."""
+
+    def __init__(self, hostname: str, ip_address: str):
+        self._hostname = _pinned_host(hostname)
+        self._ip_address = ip_address
+
+    def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        connect_host = self._ip_address if host.lower() == self._hostname else host
+        return super().connect_tcp(
+            connect_host,
+            port,
+            timeout=timeout,
+            local_address=local_address,
+            socket_options=socket_options,
+        )
+
+
+class PinnedAsyncBackend(httpcore.AnyIOBackend):
+    def __init__(self, hostname: str, ip_address: str):
+        self._hostname = _pinned_host(hostname)
+        self._ip_address = ip_address
+
+    async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        connect_host = self._ip_address if host.lower() == self._hostname else host
+        return await super().connect_tcp(
+            connect_host,
+            port,
+            timeout=timeout,
+            local_address=local_address,
+            socket_options=socket_options,
+        )
+
+
+def pinned_transport(hostname: str, ip_address: str, *, async_: bool = False, backend=None):
+    if async_:
+        transport = httpx.AsyncHTTPTransport(trust_env=False)
+        backend = backend or PinnedAsyncBackend(hostname, ip_address)
+    else:
+        transport = httpx.HTTPTransport(trust_env=False)
+        backend = backend or PinnedSyncBackend(hostname, ip_address)
+    transport._pool._network_backend = backend  # type: ignore[attr-defined]
+    return transport
+
+
+def _proxy_configured(scheme: str) -> bool:
+    return bool(urllib.request.getproxies().get(scheme))
+
+
+def safe_transport(url: str, *, async_: bool = False):
+    """Check where `url` resolves (private addresses need
+    ALLOW_PRIVATE_ENDPOINTS) and return a transport pinned to that address.
+    Behind a configured proxy the proxy connects, so nothing is pinned."""
+    parsed = validate_url(url)
+    try:
+        addresses = _validate_destination(parsed)
+    except OSError as exc:
+        raise ValueError(f"Could not resolve {parsed.hostname}") from exc
+    if _proxy_configured(parsed.scheme):
+        return None
+    return pinned_transport(parsed.hostname, addresses[0], async_=async_)
+
+
 def _request(method: str, url: str, headers: dict[str, str], body):
-    return httpx.request(
-        method,
-        url,
-        headers=headers,
-        json=body,
-        timeout=settings.endpoint_timeout_seconds,
-        follow_redirects=False,
-    )
+    transport = safe_transport(url)
+    with httpx.Client(transport=transport, follow_redirects=False) as client:
+        return client.request(
+            method,
+            url,
+            headers=headers,
+            json=body,
+            timeout=settings.endpoint_timeout_seconds,
+        )
 
 
 def call_endpoint(
@@ -177,8 +249,6 @@ def call_endpoint(
     max_retries = settings.endpoint_retries if retries is None else retries
 
     for attempt in range(max_retries + 1):
-        parsed = validate_url(url)
-        _validate_destination(parsed)
         started = time.perf_counter()
         try:
             response = _request(method, url, headers, body)

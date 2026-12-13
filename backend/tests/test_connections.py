@@ -83,6 +83,25 @@ def test_resolve_connection_legacy_snapshot(db):
     assert runtime.api_key == "sk-legacy"
 
 
+def test_queued_work_refuses_a_connection_moved_to_another_url(db):
+    from app.connections import ConnectionResolutionError, resolve_connection
+
+    workspace, conn = _make_connection(
+        db, "openai_compatible", name="Gateway", base_url="https://a.example/v1"
+    )
+    queued = {"connection_id": conn.id, "base_url": "https://a.example/v1"}
+    assert resolve_connection(db, workspace.id, queued).base_url == "https://a.example/v1"
+
+    conn.base_url = "https://b.example/v1"
+    db.commit()
+    with pytest.raises(ConnectionResolutionError, match="base URL changed"):
+        resolve_connection(db, workspace.id, queued)
+    # Snapshots from before the URL was recorded still resolve.
+    assert resolve_connection(db, workspace.id, {"connection_id": conn.id}).base_url == (
+        "https://b.example/v1"
+    )
+
+
 def test_resolve_connection_missing_raises(db):
     from app.connections import ConnectionResolutionError, resolve_connection
 

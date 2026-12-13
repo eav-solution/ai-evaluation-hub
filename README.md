@@ -34,6 +34,12 @@ Copy the example configuration. The resulting `.env` file is ignored by Git and 
 cp .env.example .env
 ```
 
+Set `JWT_SECRET` in `.env` to a private random value of at least 32 characters. Docker Compose refuses to run until it is set:
+
+```sh
+openssl rand -hex 32
+```
+
 Create a Fernet key. This encrypts provider API keys and live-endpoint headers before they are stored.
 
 ```sh
@@ -41,11 +47,9 @@ docker compose build api
 docker compose run --rm --no-deps api python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-Copy the printed value into `.env` as `FERNET_KEY=<printed-value>`. Also replace the example `JWT_SECRET` with a private random value, for example:
+Copy the printed value into `.env` as `FERNET_KEY=<printed-value>`.
 
-```sh
-openssl rand -hex 32
-```
+PostgreSQL, Redis and MinIO listen on `127.0.0.1` only. To change their passwords, set `POSTGRES_PASSWORD`, `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` in `.env` before the first start.
 
 ### 2. Start the application
 

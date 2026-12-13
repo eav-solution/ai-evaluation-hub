@@ -180,6 +180,7 @@ def test_create_run_normalizes_nested_metric_config_and_snapshot(
         "connection_id": connection.id,
         "connection_name": connection.name,
         "connection_type": connection.connection_type,
+        "base_url": None,
         "model": "gpt-4.1-mini",
     }
     serialized = str(stored.definition_snapshot).lower()

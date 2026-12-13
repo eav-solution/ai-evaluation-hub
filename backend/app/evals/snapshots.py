@@ -14,11 +14,12 @@ def library_versions() -> dict[str, str]:
 def _connection_snapshot(
     connection: ProviderConnection,
     model: str,
-) -> dict[str, str]:
+) -> dict[str, str | None]:
     return {
         "connection_id": connection.id,
         "connection_name": connection.name,
         "connection_type": connection.connection_type,
+        "base_url": connection.base_url,
         "model": model,
     }
 

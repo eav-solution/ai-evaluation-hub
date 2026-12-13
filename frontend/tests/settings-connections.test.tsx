@@ -60,6 +60,28 @@ describe("SettingsPanel connections", () => {
     expect(screen.getByText(/host\.docker\.internal/i)).toBeDefined();
   });
 
+  it("drops a typed key when the connection type changes", async () => {
+    routeApi();
+    render(<SettingsPanel workspaceId="ws-1" />);
+    await waitFor(() => expect(screen.getByText("OpenAI")).toBeDefined());
+
+    fireEvent.change(screen.getByPlaceholderText(/API key/i), {target: {value: "sk-openai"}});
+    fireEvent.change(screen.getByLabelText(/Connection type/i), {
+      target: {value: "openai_compatible"},
+    });
+    fireEvent.change(screen.getByPlaceholderText(/Connection name/i), {target: {value: "Gateway"}});
+    fireEvent.change(screen.getByPlaceholderText(/Base URL/i), {
+      target: {value: "https://gateway.example/v1"},
+    });
+    fireEvent.click(screen.getByRole("button", {name: /Save connection/i}));
+
+    await waitFor(() =>
+      expect(mockedApi.mock.calls.some(([, init]) => init?.method === "POST")).toBe(true),
+    );
+    const post = mockedApi.mock.calls.find(([, init]) => init?.method === "POST");
+    expect(JSON.parse(String(post?.[1]?.body)).api_key).toBeUndefined();
+  });
+
   it("keeps entered values and shows the error when verification fails", async () => {
     routeApi({post: () => Promise.reject(new Error("The endpoint is not OpenAI-compatible"))});
     render(<SettingsPanel workspaceId="ws-1" />);

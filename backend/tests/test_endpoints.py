@@ -368,6 +368,26 @@ def test_endpoint_client_retries_override_disables_retries(monkeypatch):
     assert len(attempts) == 1
 
 
+def test_endpoint_request_connects_to_the_validated_address(monkeypatch, public_dns):
+    import httpcore
+    import httpx
+
+    from app import endpoints
+
+    connected = []
+
+    def connect_tcp(self, host, port, **kwargs):
+        connected.append(host)
+        raise httpcore.ConnectError("stop here")
+
+    monkeypatch.setattr(endpoints, "_proxy_configured", lambda scheme: False)
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", connect_tcp)
+    with pytest.raises(httpx.ConnectError):
+        endpoints._request("POST", "https://example.test/chat", {}, {})
+    # The checked address, not a second DNS answer for the hostname.
+    assert connected == ["93.184.216.34"]
+
+
 def test_endpoint_client_rejects_non_http_url():
     from app.endpoints import validate_url
 
