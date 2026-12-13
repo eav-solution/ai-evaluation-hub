@@ -21,6 +21,7 @@ const commonFields = [
   ["expected_output", "Expected output"],
   ["retrieval_contexts", "Retrieval contexts"],
   ["context", "Trusted context"],
+  ["rubrics", "Rubrics (1-5)"],
 ] as const;
 
 const agentFields = [
@@ -33,6 +34,7 @@ const conversationFields = [
   ["turns", "Turns"],
   ["chatbot_role", "Chatbot role"],
   ["conversation_context", "Conversation context"],
+  ["expected_outcome", "Expected outcome"],
   ["mcp_metadata", "MCP metadata"],
   ["mcp_events", "MCP events"],
 ] as const;

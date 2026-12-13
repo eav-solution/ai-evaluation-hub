@@ -11,7 +11,7 @@ EXPECTED_DIRECTIONS = {
     "deepeval.prompt_alignment": "higher_is_better",
     "deepeval.json_correctness": "higher_is_better",
     "deepeval.toxicity": "lower_is_better",
-    "deepeval.pii_leakage": "lower_is_better",
+    "deepeval.pii_leakage": "higher_is_better",
     "deepeval.bias": "lower_is_better",
     "deepeval.geval": "higher_is_better",
     "deepeval.task_completion": "higher_is_better",
@@ -34,6 +34,21 @@ EXPECTED_DIRECTIONS = {
     "deepeval.turn_contextual_relevancy": "higher_is_better",
     "deepeval.knowledge_retention": "higher_is_better",
     "deepeval.goal_accuracy": "higher_is_better",
+    "ragas.noise_sensitivity": "lower_is_better",
+    "ragas.semantic_similarity": "higher_is_better",
+    "ragas.string_presence": "higher_is_better",
+    "ragas.instance_rubrics": "higher_is_better",
+    "deepeval.summarization": "higher_is_better",
+    "deepeval.misuse": "higher_is_better",
+    "deepeval.non_advice": "higher_is_better",
+    "deepeval.role_violation": "higher_is_better",
+    "deepeval.plan_quality": "higher_is_better",
+    "deepeval.plan_adherence": "higher_is_better",
+    "deepeval.tool_permission": "higher_is_better",
+    "deepeval.turn_contextual_precision": "higher_is_better",
+    "deepeval.turn_contextual_recall": "higher_is_better",
+    "deepeval.multi_turn_mcp_use": "higher_is_better",
+    "deepeval.conversation_tool_correctness": "higher_is_better",
 }
 
 
@@ -106,6 +121,8 @@ def test_phase_5_presets_cover_remaining_categories():
         "multimodal",
         "rag_chatbot",
         "tool_use",
+        "structured_output",
+        "agent_planning",
     }
     assert PRESETS["rag_chatbot"]["metric_keys"] == [
         "deepeval.turn_faithfulness",

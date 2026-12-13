@@ -88,7 +88,7 @@ function filteredOtherDetails(
   const otherSample = {...fields};
   typedFields.forEach((key) => delete otherSample[key]);
   Object.assign(otherSample, extraSample);
-  for (const key of ["metadata", "tags", "source"]) {
+  for (const key of ["metadata", "tags", "source", "expected_outcome"]) {
     if (!otherSample[key]) delete otherSample[key];
     else if (Array.isArray(otherSample[key]) && !otherSample[key].length) delete otherSample[key];
     else if (
@@ -162,7 +162,10 @@ function resultDetailView(details: Record<string, unknown> | null) {
       trustedContext: null,
       agentTrace: null,
       toolsCalled: null,
-      expectedTools: null,
+      expectedTools:
+        Array.isArray(fields.expected_tools) && fields.expected_tools.length
+          ? fields.expected_tools
+          : null,
       turns: fields.turns ?? null,
       chatbotRole: fields.chatbot_role ?? null,
       conversationContext:
@@ -183,6 +186,7 @@ function resultDetailView(details: Record<string, unknown> | null) {
           "turns",
           "chatbot_role",
           "conversation_context",
+          "expected_tools",
           "mcp_metadata",
           "mcp_events",
           "normalizer_revision",

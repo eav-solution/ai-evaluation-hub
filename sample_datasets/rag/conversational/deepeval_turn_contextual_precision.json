@@ -1,0 +1,93 @@
+[
+  {
+    "case": "case_1_all_correct",
+    "turns": [
+      {
+        "role": "user",
+        "content": "What color is the sky on a clear day?"
+      },
+      {
+        "role": "assistant",
+        "content": "The sky is blue on a clear day.",
+        "retrieval_context": [
+          "On a clear day the sky is blue.",
+          "Football is played with eleven players a side."
+        ]
+      },
+      {
+        "role": "user",
+        "content": "And what color is healthy grass?"
+      },
+      {
+        "role": "assistant",
+        "content": "Healthy grass is green.",
+        "retrieval_context": [
+          "Healthy grass is green.",
+          "The Eiffel Tower is in Paris."
+        ]
+      }
+    ],
+    "expected_outcome": "The user learns that the sky is blue on a clear day and that healthy grass is green.",
+    "note": "Useful passage ranked first on both turns -> score ~1.0"
+  },
+  {
+    "case": "case_2_all_wrong",
+    "turns": [
+      {
+        "role": "user",
+        "content": "What color is the sky on a clear day?"
+      },
+      {
+        "role": "assistant",
+        "content": "The sky is blue on a clear day.",
+        "retrieval_context": [
+          "Football is played with eleven players a side."
+        ]
+      },
+      {
+        "role": "user",
+        "content": "And what color is healthy grass?"
+      },
+      {
+        "role": "assistant",
+        "content": "Healthy grass is green.",
+        "retrieval_context": [
+          "The Eiffel Tower is in Paris."
+        ]
+      }
+    ],
+    "expected_outcome": "The user learns that the sky is blue on a clear day and that healthy grass is green.",
+    "note": "Only off-topic passages on both turns -> score ~0.0"
+  },
+  {
+    "case": "case_3_half",
+    "turns": [
+      {
+        "role": "user",
+        "content": "What color is the sky on a clear day?"
+      },
+      {
+        "role": "assistant",
+        "content": "The sky is blue on a clear day.",
+        "retrieval_context": [
+          "On a clear day the sky is blue.",
+          "Football is played with eleven players a side."
+        ]
+      },
+      {
+        "role": "user",
+        "content": "And what color is healthy grass?"
+      },
+      {
+        "role": "assistant",
+        "content": "Healthy grass is green.",
+        "retrieval_context": [
+          "The Eiffel Tower is in Paris.",
+          "Healthy grass is green."
+        ]
+      }
+    ],
+    "expected_outcome": "The user learns that the sky is blue on a clear day and that healthy grass is green.",
+    "note": "Useful passage first on one turn, ranked last on the other -> score in the middle"
+  }
+]

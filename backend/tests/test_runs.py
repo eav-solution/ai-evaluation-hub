@@ -157,13 +157,13 @@ def test_create_run_normalizes_nested_metric_config_and_snapshot(
         }
     ]
     assert stored.definition_snapshot["libraries"] == {
-        "ragas": "0.4.3",
-        "deepeval": "4.1.0",
+        "ragas": "0.4.4",
+        "deepeval": "4.3.7",
     }
     assert stored.definition_snapshot["metrics"] == [
         {
             "key": "deepeval.geval",
-            "revision": "1",
+            "revision": "2",
             "config": {
                 "threshold": 0.5,
                 "rubric": "Be concise",

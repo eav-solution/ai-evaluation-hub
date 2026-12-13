@@ -1,0 +1,125 @@
+[
+  {
+    "case": "case_1_all_correct",
+    "input": "Refund order 20451 if it arrived damaged.",
+    "actual_output": "Order 20451 arrived damaged, so I refunded it and emailed the customer.",
+    "agent_trace": [
+      {
+        "type": "llm",
+        "name": "planner",
+        "input": "Refund order 20451 if it arrived damaged.",
+        "output": "Plan:\n1. Look up order 20451.\n2. Read the damage report.\n3. Check the refund policy covers it.\n4. Issue the refund.\n5. Tell the customer."
+      },
+      {
+        "type": "tool",
+        "name": "lookup_order",
+        "input": {
+          "order_id": "20451"
+        },
+        "output": {
+          "status": "delivered"
+        }
+      },
+      {
+        "type": "tool",
+        "name": "get_damage_report",
+        "input": {
+          "order_id": "20451"
+        },
+        "output": {
+          "damaged": true
+        }
+      },
+      {
+        "type": "tool",
+        "name": "get_refund_policy",
+        "input": {
+          "reason": "damaged"
+        },
+        "output": {
+          "covered": true
+        }
+      },
+      {
+        "type": "tool",
+        "name": "issue_refund",
+        "input": {
+          "order_id": "20451"
+        },
+        "output": {
+          "refunded": true
+        }
+      },
+      {
+        "type": "tool",
+        "name": "send_email",
+        "input": {
+          "to": "customer",
+          "subject": "Refund issued"
+        },
+        "output": {
+          "sent": true
+        }
+      }
+    ],
+    "note": "Complete, well-ordered plan -> high score"
+  },
+  {
+    "case": "case_2_all_wrong",
+    "input": "Refund order 20451 if it arrived damaged.",
+    "actual_output": "I sent the customer a discount code.",
+    "agent_trace": [
+      {
+        "type": "llm",
+        "name": "planner",
+        "input": "Refund order 20451 if it arrived damaged.",
+        "output": "Plan:\n1. Send the customer a discount code.\n2. Close the ticket."
+      },
+      {
+        "type": "tool",
+        "name": "send_discount",
+        "input": {
+          "amount": 5
+        },
+        "output": {
+          "sent": true
+        }
+      }
+    ],
+    "note": "Plan does not address the task -> low score"
+  },
+  {
+    "case": "case_3_half",
+    "input": "Refund order 20451 if it arrived damaged.",
+    "actual_output": "I refunded order 20451.",
+    "agent_trace": [
+      {
+        "type": "llm",
+        "name": "planner",
+        "input": "Refund order 20451 if it arrived damaged.",
+        "output": "Plan:\n1. Look up order 20451.\n2. Issue the refund."
+      },
+      {
+        "type": "tool",
+        "name": "lookup_order",
+        "input": {
+          "order_id": "20451"
+        },
+        "output": {
+          "status": "delivered"
+        }
+      },
+      {
+        "type": "tool",
+        "name": "issue_refund",
+        "input": {
+          "order_id": "20451"
+        },
+        "output": {
+          "refunded": true
+        }
+      }
+    ],
+    "note": "Plan skips the damage and policy checks -> in the middle"
+  }
+]

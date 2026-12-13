@@ -99,6 +99,31 @@ PRESETS: dict[str, dict[str, Any]] = {
             "ragas.tool_call_f1",
         ],
     },
+    "structured_output": {
+        "id": "structured_output",
+        "display_name": "Structured output",
+        "description": "Schema, exact value, format and required-text checks for structured answers.",
+        "category": "general",
+        "mode_hint": "static",
+        "metric_keys": [
+            "deepeval.json_correctness",
+            "deepeval.exact_match",
+            "deepeval.pattern_match",
+            "ragas.string_presence",
+        ],
+    },
+    "agent_planning": {
+        "id": "agent_planning",
+        "display_name": "Agent planning",
+        "description": "Plan quality, plan adherence and step efficiency for agent traces.",
+        "category": "agentic",
+        "mode_hint": "static",
+        "metric_keys": [
+            "deepeval.plan_quality",
+            "deepeval.plan_adherence",
+            "deepeval.step_efficiency",
+        ],
+    },
 }
 
 

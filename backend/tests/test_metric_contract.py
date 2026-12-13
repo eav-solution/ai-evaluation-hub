@@ -43,6 +43,23 @@ PHASE_6_KEYS = PHASE_5_KEYS | {
     "deepeval.knowledge_retention",
     "deepeval.goal_accuracy",
 }
+PHASE_7_KEYS = PHASE_6_KEYS | {
+    "ragas.noise_sensitivity",
+    "ragas.semantic_similarity",
+    "ragas.string_presence",
+    "ragas.instance_rubrics",
+    "deepeval.summarization",
+    "deepeval.misuse",
+    "deepeval.non_advice",
+    "deepeval.role_violation",
+    "deepeval.plan_quality",
+    "deepeval.plan_adherence",
+    "deepeval.tool_permission",
+    "deepeval.turn_contextual_precision",
+    "deepeval.turn_contextual_recall",
+    "deepeval.multi_turn_mcp_use",
+    "deepeval.conversation_tool_correctness",
+}
 
 
 def test_adapter_exposes_generated_config_and_dynamic_resources():
@@ -128,12 +145,27 @@ def test_current_metric_capability_metadata_matches_the_approved_catalog():
         "deepeval.turn_contextual_relevancy": ("rag", "conversational"),
         "deepeval.knowledge_retention": ("general", "conversational"),
         "deepeval.goal_accuracy": ("agentic", "conversational"),
+        "ragas.noise_sensitivity": ("rag", "generation"),
+        "ragas.semantic_similarity": ("general", "text_quality"),
+        "ragas.string_presence": ("general", "structured"),
+        "ragas.instance_rubrics": ("general", "text_quality"),
+        "deepeval.summarization": ("general", "text_quality"),
+        "deepeval.misuse": ("general", "text_safety"),
+        "deepeval.non_advice": ("general", "text_safety"),
+        "deepeval.role_violation": ("general", "text_safety"),
+        "deepeval.plan_quality": ("agentic", "trace"),
+        "deepeval.plan_adherence": ("agentic", "trace"),
+        "deepeval.tool_permission": ("agentic", "tools"),
+        "deepeval.turn_contextual_precision": ("rag", "conversational"),
+        "deepeval.turn_contextual_recall": ("rag", "conversational"),
+        "deepeval.multi_turn_mcp_use": ("agentic", "mcp"),
+        "deepeval.conversation_tool_correctness": ("agentic", "tools"),
     }
 
     assert {
         key: (adapter.category, adapter.family) for key, adapter in METRICS.items()
     } == expected
-    assert set(METRICS) == PHASE_6_KEYS
+    assert set(METRICS) == PHASE_7_KEYS
 
 
 def test_catalog_exposes_dynamic_requirements_and_legacy_aliases():
@@ -151,7 +183,7 @@ def test_catalog_exposes_dynamic_requirements_and_legacy_aliases():
 def test_agentic_adapters_publish_sample_requirements_and_resources():
     from app.evals.registry import METRICS
 
-    assert len(METRICS) == len(PHASE_6_KEYS)
+    assert len(METRICS) == len(PHASE_7_KEYS)
     assert METRICS["deepeval.task_completion"].requires == frozenset(
         {"agent_trace"}
     )

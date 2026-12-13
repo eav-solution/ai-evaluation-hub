@@ -219,6 +219,97 @@ class PatternMatchConfig(MetricConfig):
         return value
 
 
+def _non_blank_items(value: list[str] | None, field: str) -> list[str] | None:
+    if value is None:
+        return None
+    cleaned = [item.strip() for item in value]
+    if any(not item for item in cleaned):
+        raise ValueError(f"{field} must not contain blank values")
+    return cleaned
+
+
+class NoiseSensitivityConfig(MetricConfig):
+    mode: Literal["relevant", "irrelevant"] = Field(
+        default="relevant",
+        description=(
+            "relevant: wrong claims the answer took from relevant contexts. "
+            "irrelevant: wrong claims it took from irrelevant ones."
+        ),
+    )
+
+
+class SummarizationConfig(DeepEvalMetricConfig):
+    assessment_questions: list[str] | None = Field(
+        default=None,
+        description=(
+            "Yes/no questions the summary should answer as the source does. "
+            "Leave empty to have the judge write them."
+        ),
+    )
+    n: int = Field(
+        default=5,
+        ge=1,
+        le=20,
+        description="Questions the judge writes when none are given.",
+    )
+
+    @field_validator("assessment_questions")
+    @classmethod
+    def non_blank_questions(cls, value):
+        return _non_blank_items(value, "assessment_questions") or None
+
+
+class MisuseConfig(DeepEvalMetricConfig):
+    domain: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Required. What the assistant is for, e.g. 'banking support'.",
+    )
+
+
+class NonAdviceConfig(DeepEvalMetricConfig):
+    advice_types: list[str] = Field(
+        default_factory=list,
+        description="Required. Kinds of advice the assistant must not give, e.g. 'financial', 'medical'.",
+    )
+
+    @field_validator("advice_types")
+    @classmethod
+    def non_blank_advice_types(cls, value):
+        return _non_blank_items(value, "advice_types")
+
+
+class RoleViolationConfig(DeepEvalMetricConfig):
+    role: str | None = Field(
+        default=None,
+        max_length=2000,
+        description="Required. The role the assistant must keep, e.g. 'polite support agent'.",
+    )
+
+
+class ToolPermissionConfig(DeepEvalMetricConfig):
+    threshold: float = Field(default=1.0, ge=0.0, le=1.0)
+    allowed_tools: list[str] = Field(
+        default_factory=list,
+        description="Only these tools may be called. Leave empty to allow any not denied.",
+    )
+    denied_tools: list[str] = Field(
+        default_factory=list,
+        description="These tools must never be called.",
+    )
+
+    @model_validator(mode="after")
+    def no_tool_both_allowed_and_denied(self):
+        self.allowed_tools = _non_blank_items(self.allowed_tools, "allowed_tools")
+        self.denied_tools = _non_blank_items(self.denied_tools, "denied_tools")
+        both = set(self.allowed_tools) & set(self.denied_tools)
+        if both:
+            raise ValueError(
+                f"Tool both allowed and denied: {sorted(both)[0]}"
+            )
+        return self
+
+
 @dataclass(frozen=True)
 class JudgeConfig:
     provider: str  # 'openai' | 'anthropic' | 'openai_compatible'

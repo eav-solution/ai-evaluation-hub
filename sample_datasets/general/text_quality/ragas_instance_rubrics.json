@@ -1,0 +1,41 @@
+[
+  {
+    "case": "case_1_all_correct",
+    "input": "Name the three primary colors of light.",
+    "actual_output": "Red, green and blue.",
+    "rubrics": {
+      "score1_description": "Names none of red, green and blue.",
+      "score2_description": "Names one of red, green and blue.",
+      "score3_description": "Names two of red, green and blue, plus a wrong color.",
+      "score4_description": "Names red, green and blue but adds a wrong color.",
+      "score5_description": "Names exactly red, green and blue."
+    },
+    "note": "Level 5 -> score 1.0"
+  },
+  {
+    "case": "case_2_all_wrong",
+    "input": "Name the three primary colors of light.",
+    "actual_output": "Purple, orange and pink.",
+    "rubrics": {
+      "score1_description": "Names none of red, green and blue.",
+      "score2_description": "Names one of red, green and blue.",
+      "score3_description": "Names two of red, green and blue, plus a wrong color.",
+      "score4_description": "Names red, green and blue but adds a wrong color.",
+      "score5_description": "Names exactly red, green and blue."
+    },
+    "note": "Level 1 -> score 0.0"
+  },
+  {
+    "case": "case_3_half",
+    "input": "Name the three primary colors of light.",
+    "actual_output": "Red, green and yellow.",
+    "rubrics": {
+      "score1_description": "Names none of red, green and blue.",
+      "score2_description": "Names one of red, green and blue.",
+      "score3_description": "Names two of red, green and blue, plus a wrong color.",
+      "score4_description": "Names red, green and blue but adds a wrong color.",
+      "score5_description": "Names exactly red, green and blue."
+    },
+    "note": "Level 3 -> score 0.5"
+  }
+]

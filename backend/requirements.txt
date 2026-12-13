@@ -13,9 +13,8 @@ httpx==0.28.1
 boto3==1.43.42
 python-multipart==0.0.32
 celery[redis]==5.6.3
-ragas==0.4.3
-deepeval==4.1.0
-sentry-sdk==2.65.0
+ragas==0.4.4
+deepeval==4.3.7
 regex==2026.12.8
 openai==2.44.0
 anthropic==0.116.0

@@ -7,6 +7,10 @@ from app.evals.samples import NORMALIZER_REVISION
 from app.models import Dataset, ProviderConnection
 
 
+def library_versions() -> dict[str, str]:
+    return {"ragas": version("ragas"), "deepeval": version("deepeval")}
+
+
 def _connection_snapshot(
     connection: ProviderConnection,
     model: str,
@@ -44,10 +48,7 @@ def build_definition_snapshot(
             "storage_path": dataset.storage_path,
             "format": dataset.format,
         },
-        "libraries": {
-            "ragas": version("ragas"),
-            "deepeval": version("deepeval"),
-        },
+        "libraries": library_versions(),
         "sample": {
             "kind": selected[0][0].sample_kind,
             "normalizer_revision": NORMALIZER_REVISION,
@@ -85,10 +86,7 @@ def build_ingestion_definition_snapshot(
         resources["judge"] = _connection_snapshot(judge_connection, judge_model)
     return {
         "artifact": {"id": artifact_id},
-        "libraries": {
-            "ragas": version("ragas"),
-            "deepeval": version("deepeval"),
-        },
+        "libraries": library_versions(),
         "sample": {
             "kind": sample_kind,
             "normalizer_revision": NORMALIZER_REVISION,

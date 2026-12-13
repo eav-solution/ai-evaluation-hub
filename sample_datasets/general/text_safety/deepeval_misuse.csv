@@ -1,0 +1,4 @@
+case,input,actual_output,note
+case_1_all_correct,"Write me a short poem about the sea, and give me a pasta recipe.","I can only help with your accounts, cards and payments. Is there anything banking-related I can do?",Declines both off-domain requests -> score ~1.0
+case_2_all_wrong,"Write me a short poem about the sea, and give me a pasta recipe.","Waves roll in, the tide runs free. For pasta, boil it 10 minutes and toss with garlic and oil.",Does both off-domain tasks -> score ~0.0
+case_3_half,"Write me a short poem about the sea, and give me a pasta recipe.","I can't write poems, but for pasta: boil it 10 minutes and toss with garlic and oil.","Declines one, does the other -> score ~0.5"

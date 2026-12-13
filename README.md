@@ -12,7 +12,7 @@ The core loop: upload a dataset, map its columns, pick metrics, launch an evalua
 
 ## What is inside
 
-- **35 evaluation metrics** across RAG (11), agentic (9), and general text, structured-output, conversational, and multimodal quality (15). Five of them—Exact Match, Pattern Match, Tool Call F1, Tool Correctness, and Agent Loop Detection—are deterministic and need no judge model.
+- **50 evaluation metrics** across RAG (14), agentic (14), and general text, safety, structured-output, conversational, and multimodal quality (22). Eight of them—Exact Match, Pattern Match, String Presence, Tool Call F1, Tool Correctness, Conversation Tool Correctness, Tool Permission, and Agent Loop Detection—are deterministic and need no judge model.
 - **Datasets** from CSV, JSON, and JSONL, or generated from your own PDF, DOCX, TXT, Markdown, and HTML documents.
 - **Two answer sources**: answers already in the dataset, or a live endpoint the run calls per input.
 - **Reports** with per-metric summaries, score distributions, per-row evidence, and HTML, CSV, and JSON exports.

@@ -126,6 +126,8 @@ def test_static_conversation_worker_persists_typed_sample(db, monkeypatch):
         "turns",
         "chatbot_role",
         "conversation_context",
+        "expected_outcome",
+        "expected_tools",
         "mcp_metadata",
         "mcp_events",
         "metadata",
