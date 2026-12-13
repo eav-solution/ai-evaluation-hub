@@ -16,6 +16,7 @@ from app.endpoints import call_endpoint, extract_response_fields
 from app.evals.base import EvalRow, JudgeConfig, SampleKind
 from app.evals.normalizers import normalize_sample
 from app.evals.registry import METRICS
+from app.evals.snapshots import library_versions
 from app.evals.samples import (
     AgentTraceSample,
     ConversationSample,
@@ -337,6 +338,22 @@ def _finish_run(db, run_id: str, attempt: int, values: dict) -> bool:
 
 _INTERRUPTED_ENDPOINT = "Endpoint request interrupted before its result was persisted"
 _INTERRUPTED_METRIC = "Evaluation interrupted before its result was persisted"
+_LIBRARY_CHANGED = "Library upgraded mid-run; rerun to score consistently"
+
+
+def _libraries_changed(run: Run, stored_results: dict) -> bool:
+    """True when rows were already scored on other library versions.
+
+    A run nothing was scored for yet just records the installed versions."""
+    snapshot = run.definition_snapshot or {}
+    recorded = snapshot.get("libraries")
+    installed = library_versions()
+    if not isinstance(recorded, dict) or recorded == installed:
+        return False
+    if any(result.scores for result in stored_results.values()):
+        return True
+    run.definition_snapshot = {**snapshot, "libraries": installed}
+    return False
 
 
 def _result_complete(result: RunResult, metric_keys: list[str]) -> bool:
@@ -443,6 +460,10 @@ def _sample_details(sample: EvaluationSample) -> dict | None:
                 ],
                 "chatbot_role": sample.chatbot_role,
                 "conversation_context": sample.conversation_context,
+                "expected_outcome": sample.expected_outcome,
+                "expected_tools": [
+                    tool.model_dump(mode="json") for tool in sample.expected_tools
+                ],
                 "mcp_metadata": sample.mcp_metadata.model_dump(mode="json"),
                 "mcp_events": [
                     event.model_dump(mode="json") for event in sample.mcp_events
@@ -476,9 +497,12 @@ def _sample_details(sample: EvaluationSample) -> dict | None:
                 "normalizer_revision": sample.normalizer_revision,
             }
         }
-    if sample.context is not None:
-        return {"sample": {"context": sample.context}}
-    return None
+    stored = {
+        key: value
+        for key, value in (("context", sample.context), ("rubrics", sample.rubrics))
+        if value is not None
+    }
+    return {"sample": stored} if stored else None
 
 
 def _write_result_sample(result: RunResult, sample: EvaluationSample) -> None:
@@ -544,6 +568,8 @@ def _stored_sample(result: RunResult, sample_kind: SampleKind) -> EvaluationSamp
                 "turns": sample.get("turns"),
                 "chatbot_role": sample.get("chatbot_role"),
                 "conversation_context": sample.get("conversation_context", []),
+                "expected_outcome": sample.get("expected_outcome"),
+                "expected_tools": sample.get("expected_tools", []),
                 "mcp_metadata": sample.get("mcp_metadata", {}),
                 "mcp_events": sample.get("mcp_events", []),
                 "metadata": sample.get("metadata", {}),
@@ -559,6 +585,7 @@ def _stored_sample(result: RunResult, sample_kind: SampleKind) -> EvaluationSamp
             expected_output=result.expected,
             context=_contexts(sample.get("context")),
             retrieval_contexts=result.contexts,
+            rubrics=sample.get("rubrics"),
         )
     raise ValueError(f"Stored sample kind '{sample_kind}' is not supported")
 
@@ -582,6 +609,7 @@ def evaluate_run(run_id: str) -> None:
             result.row_index: result
             for result in db.query(RunResult).filter_by(run_id=run.id).all()
         }
+        libraries_changed = _libraries_changed(run, stored_results)
         run.progress_total = len(source_rows)
         run.progress_done = sum(
             _result_complete(result, metric_keys) for result in stored_results.values()
@@ -641,6 +669,9 @@ def evaluate_run(run_id: str) -> None:
                             run.heartbeat_at = datetime.now(timezone.utc)
                             db.commit()
                             try:
+                                if libraries_changed:
+                                    # Scoring would refuse it; skip the call.
+                                    raise ValueError(_LIBRARY_CHANGED)
                                 if run.endpoint_config is None:
                                     raise ValueError(
                                         "Endpoint configuration is missing"
@@ -798,6 +829,8 @@ def evaluate_run(run_id: str) -> None:
                         run.heartbeat_at = datetime.now(timezone.utc)
                         db.commit()
                         try:
+                            if libraries_changed:
+                                raise ValueError(_LIBRARY_CHANGED)
                             scorer_config = {
                                 key: value
                                 for key, value in config.items()

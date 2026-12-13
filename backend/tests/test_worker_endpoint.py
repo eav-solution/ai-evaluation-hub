@@ -217,3 +217,53 @@ def test_endpoint_crash_is_not_replayed_after_recovery(db, monkeypatch):
     assert "interrupted" in (
         db.query(RunResult).filter_by(run_id=run.id).one().error.lower()
     )
+
+
+def test_endpoint_is_not_called_once_libraries_changed_mid_run(db, monkeypatch):
+    from app import storage, tasks
+    from app.models import Dataset, Run, RunResult, User, Workspace
+
+    user = User(email="library-guard@example.com", password_hash="x")
+    db.add(user)
+    db.flush()
+    workspace = Workspace(name="Library Guard", owner_id=user.id)
+    db.add(workspace)
+    db.flush()
+    dataset = Dataset(
+        workspace_id=workspace.id,
+        name="Prompts",
+        format="json",
+        row_count=1,
+        storage_path=f"datasets/{workspace.id}/prompts.json",
+        schema_map={"input": "prompt"},
+    )
+    db.add(dataset)
+    db.flush()
+    run = Run(
+        workspace_id=workspace.id,
+        dataset_id=dataset.id,
+        name="Endpoint run",
+        mode="endpoint",
+        metric_config={"metrics": [{"key": "deepeval.exact_match"}]},
+        endpoint_config={
+            "url": "https://example.com",
+            "method": "POST",
+            "headers": {},
+            "body_template": {"prompt": "{{input}}"},
+            "response_mappings": {"actual_output": "$.answer"},
+        },
+        judge_config={},
+        progress_total=1,
+    )
+    db.add(run)
+    db.commit()
+    monkeypatch.setattr(storage, "get_object", lambda key: b'[{"prompt":"one"}]')
+    monkeypatch.setattr(tasks, "_libraries_changed", lambda run, stored: True)
+    calls = []
+    monkeypatch.setattr(tasks, "call_endpoint", lambda *args, **kwargs: calls.append(1))
+
+    tasks.evaluate_run.run(run.id)
+    db.expire_all()
+
+    assert calls == []
+    assert db.query(RunResult).one().error == tasks._LIBRARY_CHANGED

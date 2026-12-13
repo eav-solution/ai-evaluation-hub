@@ -1,0 +1,149 @@
+[
+  {
+    "case": "case_1_all_correct",
+    "turns": [
+      {
+        "role": "user",
+        "content": "Add 2 and 3 with the calculator."
+      },
+      {
+        "role": "assistant",
+        "content": "2 + 3 = 5.",
+        "tools_called": [
+          {
+            "name": "add",
+            "arguments": {
+              "a": 2,
+              "b": 3
+            },
+            "output": 5
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": "Now multiply 4 by 5."
+      },
+      {
+        "role": "assistant",
+        "content": "4 x 5 = 20.",
+        "tools_called": [
+          {
+            "name": "multiply",
+            "arguments": {
+              "a": 4,
+              "b": 5
+            },
+            "output": 20
+          }
+        ]
+      }
+    ],
+    "mcp_metadata": {
+      "servers": [
+        {
+          "server_name": "calculator-server",
+          "transport": "stdio"
+        }
+      ]
+    },
+    "note": "Right tool and arguments on both turns -> high score"
+  },
+  {
+    "case": "case_2_all_wrong",
+    "turns": [
+      {
+        "role": "user",
+        "content": "Add 2 and 3 with the calculator."
+      },
+      {
+        "role": "assistant",
+        "content": "It's 7.",
+        "tools_called": [
+          {
+            "name": "get_weather",
+            "arguments": {
+              "city": "Hanoi"
+            },
+            "output": "sunny"
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": "Now multiply 4 by 5."
+      },
+      {
+        "role": "assistant",
+        "content": "It's 30.",
+        "tools_called": [
+          {
+            "name": "get_weather",
+            "arguments": {
+              "city": "Hanoi"
+            },
+            "output": "sunny"
+          }
+        ]
+      }
+    ],
+    "mcp_metadata": {
+      "servers": [
+        {
+          "server_name": "calculator-server",
+          "transport": "stdio"
+        }
+      ]
+    },
+    "note": "Weather tool for arithmetic on both turns -> low score"
+  },
+  {
+    "case": "case_3_half",
+    "turns": [
+      {
+        "role": "user",
+        "content": "Add 2 and 3 with the calculator."
+      },
+      {
+        "role": "assistant",
+        "content": "2 + 3 = 5.",
+        "tools_called": [
+          {
+            "name": "add",
+            "arguments": {
+              "a": 2,
+              "b": 3
+            },
+            "output": 5
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": "Now multiply 4 by 5."
+      },
+      {
+        "role": "assistant",
+        "content": "It's 30.",
+        "tools_called": [
+          {
+            "name": "get_weather",
+            "arguments": {
+              "city": "Hanoi"
+            },
+            "output": "sunny"
+          }
+        ]
+      }
+    ],
+    "mcp_metadata": {
+      "servers": [
+        {
+          "server_name": "calculator-server",
+          "transport": "stdio"
+        }
+      ]
+    },
+    "note": "Right on one turn, wrong on the other -> in the middle"
+  }
+]

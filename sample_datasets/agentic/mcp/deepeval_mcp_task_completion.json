@@ -8,7 +8,17 @@
       },
       {
         "role": "assistant",
-        "content": "I used the calculator server to add the numbers: 2 + 3 = 5."
+        "content": "I used the calculator server to add the numbers: 2 + 3 = 5.",
+        "tools_called": [
+          {
+            "name": "add",
+            "arguments": {
+              "a": 2,
+              "b": 3
+            },
+            "output": 5
+          }
+        ]
       }
     ],
     "mcp_metadata": {
@@ -52,7 +62,17 @@
       },
       {
         "role": "assistant",
-        "content": "I used the calculator server for the first part: 2 + 3 = 5. I skipped the subtraction."
+        "content": "I used the calculator server for the first part: 2 + 3 = 5. I skipped the subtraction.",
+        "tools_called": [
+          {
+            "name": "add",
+            "arguments": {
+              "a": 2,
+              "b": 3
+            },
+            "output": 5
+          }
+        ]
       }
     ],
     "mcp_metadata": {

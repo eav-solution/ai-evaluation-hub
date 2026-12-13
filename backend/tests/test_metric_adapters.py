@@ -101,7 +101,8 @@ def test_deepeval_adapter_uses_metric_success(monkeypatch):
                     },
                 )()
             )
-            return 0.1
+            # DeepEval 4.2+ scores toxicity higher-is-better.
+            return 0.9
 
         def is_successful(self):
             return True
@@ -117,7 +118,7 @@ def test_deepeval_adapter_uses_metric_success(monkeypatch):
         JudgeConfig("openai", "model", "key"),
         {"threshold": 0.5},
     )
-    assert result.score == 0.1
+    assert result.score == pytest.approx(0.1)
     assert result.passed is True
     assert result.usage == {"input_tokens": 5, "output_tokens": 2}
     assert result.estimated_cost is None
@@ -218,6 +219,7 @@ def test_deepeval_phase_2_metric_constructors_use_validated_config(monkeypatch):
         "threshold": 0.6,
         "model": "judge",
         "async_mode": False,
+        "eval_mode": "llm",
         "include_reason": False,
         "strict_mode": True,
     }
@@ -974,6 +976,7 @@ def test_new_deepeval_constructors_map_config(monkeypatch):
             "threshold": 0.7,
             "model": "judge-model",
             "async_mode": False,
+            "eval_mode": "llm",
             "include_reason": True,
             "strict_mode": True,
         }

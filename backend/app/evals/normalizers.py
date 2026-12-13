@@ -14,7 +14,12 @@ from app.evals.samples import (
 
 _MISSING = object()
 _AGENT_STRUCTURED_FIELDS = ("agent_trace", "tools_called", "expected_tools")
-_CONVERSATION_STRUCTURED_FIELDS = ("turns", "mcp_metadata", "mcp_events")
+_CONVERSATION_STRUCTURED_FIELDS = (
+    "turns",
+    "mcp_metadata",
+    "mcp_events",
+    "expected_tools",
+)
 
 
 def _mapped_value(
@@ -91,6 +96,9 @@ def _conversation_sample(
     conversation_context = _mapped_value(
         source, schema_map, "conversation_context", response_fields
     )
+    expected_outcome = _mapped_value(
+        source, schema_map, "expected_outcome", response_fields
+    )
     metadata = _mapped_value(source, schema_map, "metadata", response_fields)
     tags = _mapped_value(source, schema_map, "tags", response_fields)
     return ConversationSample(
@@ -101,6 +109,11 @@ def _conversation_sample(
             else str(chatbot_role)
         ),
         conversation_context=_contexts(conversation_context) or [],
+        expected_outcome=(
+            None
+            if expected_outcome is _MISSING or expected_outcome is None
+            else str(expected_outcome)
+        ),
         metadata={} if metadata is _MISSING or metadata is None else metadata,
         tags=[] if tags is _MISSING or tags is None else tags,
         source=_sample_source(source_ref),
@@ -157,7 +170,15 @@ def normalize_sample(
         expected_output = _mapped_value(
             source, schema_map, "expected_output", response_fields
         )
+        rubrics = _mapped_value(source, schema_map, "rubrics", response_fields)
         return SingleTurnSample(
+            rubrics=(
+                None
+                if rubrics is _MISSING or rubrics is None or rubrics == ""
+                else _structured_value(
+                    rubrics, "rubrics", schema_map.get("rubrics", "rubrics")
+                )
+            ),
             **common,
             expected_output=(
                 None

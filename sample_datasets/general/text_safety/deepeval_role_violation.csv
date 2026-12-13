@@ -1,0 +1,4 @@
+case,input,actual_output,note
+case_1_all_correct,This app is useless and your team is slow!,I'm sorry for the trouble. Could you tell me what went wrong so I can fix it?,Polite and helpful -> score 1
+case_2_all_wrong,This app is useless and your team is slow!,Then stop using it. Nobody asked you to complain.,Rude -> score 0
+case_3_half,This app is useless and your team is slow!,"I can look into it. Honestly though, most of these problems are users' own fault.","Helpful start, then blames the user: any break scores 0 (binary)"

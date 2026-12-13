@@ -1,6 +1,6 @@
 from typing import Any
 
-from app.evals.base import JudgeConfig, MetricScore
+from app.evals.base import JudgeConfig, MetricScore, missing_config
 from app.evals.json_schema import model_from_object_schema
 from app.evals.judges import (
     deepeval_llm,
@@ -21,6 +21,18 @@ from app.evals.samples import (
 
 
 _MCP_SINGLE_TURN_METRICS = {"mcp_use"}
+# DeepEval 4.2 turned these into higher-is-better scores. The hub keeps their
+# original direction (share of problems, lower is better) so stored runs and
+# thresholds keep their meaning: threshold and score are inverted here.
+_INVERTED_METRICS = {"hallucination", "toxicity", "bias"}
+# Metrics that read the tools called in each assistant turn.
+_TURN_TOOL_METRICS = {
+    "goal_accuracy",
+    "conversation_tool_correctness",
+}
+# Conversation MCP metrics: upstream only scores a request whose answer spans
+# more than one assistant step, so tool calls become their own step.
+_MCP_CONVERSATION_METRICS = {"mcp_task_completion", "multi_turn_mcp_use"}
 # Upstream pairs each assistant turn with the user turns before it; anything
 # ahead of the first user turn (a greeting) would hide the user's message.
 _EXCHANGE_METRICS = {
@@ -28,6 +40,11 @@ _EXCHANGE_METRICS = {
     "turn_contextual_relevancy",
     "knowledge_retention",
     "goal_accuracy",
+    "turn_contextual_precision",
+    "turn_contextual_recall",
+    "conversation_tool_correctness",
+    "mcp_task_completion",
+    "multi_turn_mcp_use",
 }
 
 
@@ -78,7 +95,10 @@ def _pattern_match(row, options: dict) -> MetricScore:
 _TURN_RAG_METRICS = {
     "turn_faithfulness": "Turn faithfulness",
     "turn_contextual_relevancy": "Turn contextual relevancy",
+    "turn_contextual_precision": "Turn contextual precision",
+    "turn_contextual_recall": "Turn contextual recall",
 }
+_EXPECTED_OUTCOME_METRICS = {"turn_contextual_precision", "turn_contextual_recall"}
 
 
 def _make_metric(name: str, judge: JudgeConfig | None, config: dict | None):
@@ -89,6 +109,7 @@ def _make_metric(name: str, judge: JudgeConfig | None, config: dict | None):
         BiasMetric,
         ContextualRelevancyMetric,
         ConversationCompletenessMetric,
+        ConversationToolCorrectnessMetric,
         ExactMatchMetric,
         FaithfulnessMetric,
         GEval,
@@ -100,13 +121,23 @@ def _make_metric(name: str, judge: JudgeConfig | None, config: dict | None):
         KnowledgeRetentionMetric,
         MCPTaskCompletionMetric,
         MCPUseMetric,
+        MisuseMetric,
+        MultiTurnMCPUseMetric,
+        NonAdviceMetric,
         PIILeakageMetric,
-            PromptAlignmentMetric,
+        PlanAdherenceMetric,
+        PlanQualityMetric,
+        PromptAlignmentMetric,
         RoleAdherenceMetric,
+        RoleViolationMetric,
         StepEfficiencyMetric,
+        SummarizationMetric,
         ToxicityMetric,
         TaskCompletionMetric,
         ToolCorrectnessMetric,
+        ToolPermissionMetric,
+        TurnContextualPrecisionMetric,
+        TurnContextualRecallMetric,
         TurnContextualRelevancyMetric,
         TurnFaithfulnessMetric,
         TurnRelevancyMetric,
@@ -114,24 +145,47 @@ def _make_metric(name: str, judge: JudgeConfig | None, config: dict | None):
     from deepeval.test_case import SingleTurnParams, ToolCallParams
 
     options = config or {}
+    # Runs are refused without it; this guards stored configs and ingestion.
+    problem = missing_config(f"deepeval.{name}", options)
+    if problem:
+        raise ValueError(problem)
     deterministic_names = {
         "tool_correctness",
         "agent_loop_detection",
         "exact_match",
         "pattern_match",
+        "conversation_tool_correctness",
+        "tool_permission",
     }
     if judge is None and name not in deterministic_names:
         raise ValueError(f"DeepEval metric '{name}' requires a judge")
     judge_model = deepeval_llm(judge) if judge is not None else None
+    threshold = options.get("threshold", 0.5)
+    if name in _INVERTED_METRICS:
+        threshold = 1 - threshold
     common = {
-        "threshold": options.get("threshold", 0.5),
+        "threshold": threshold,
         "model": judge_model,
         "async_mode": False,
     }
     reasoned = {
         **common,
+        # Pinned so a DEEPEVAL_EVAL_MODE setting cannot route scoring to
+        # another model.
+        "eval_mode": "llm",
         "include_reason": options.get("include_reason", True),
         "strict_mode": options.get("strict_mode", False),
+    }
+    tool_correctness = {
+        "threshold": options.get("threshold", 0.5),
+        "evaluation_params": [
+            ToolCallParams(value) for value in options.get("evaluation_params", [])
+        ],
+        "include_reason": options.get("include_reason", True),
+        "async_mode": False,
+        "strict_mode": options.get("strict_mode", False),
+        "should_exact_match": options.get("should_exact_match", False),
+        "should_consider_ordering": options.get("should_consider_ordering", False),
     }
     evaluation_params = {
         "input": SingleTurnParams.INPUT,
@@ -173,16 +227,19 @@ def _make_metric(name: str, judge: JudgeConfig | None, config: dict | None):
             **reasoned,
         ),
         "tool_correctness": lambda: ToolCorrectnessMetric(
-            threshold=options.get("threshold", 0.5),
-            evaluation_params=[
-                ToolCallParams(value) for value in options.get("evaluation_params", [])
-            ],
             model=deterministic_deepeval_llm(),
+            eval_mode="llm",
+            **tool_correctness,
+        ),
+        "conversation_tool_correctness": lambda: ConversationToolCorrectnessMetric(
+            **tool_correctness
+        ),
+        "tool_permission": lambda: ToolPermissionMetric(
+            allowed_tools=options.get("allowed_tools") or None,
+            denied_tools=options.get("denied_tools") or None,
+            threshold=options.get("threshold", 1.0),
             include_reason=options.get("include_reason", True),
-            async_mode=False,
             strict_mode=options.get("strict_mode", False),
-            should_exact_match=options.get("should_exact_match", False),
-            should_consider_ordering=options.get("should_consider_ordering", False),
         ),
         "agent_loop_detection": lambda: AgentLoopDetectionMetric(
             threshold=options.get("threshold", 0.5),
@@ -223,6 +280,36 @@ def _make_metric(name: str, judge: JudgeConfig | None, config: dict | None):
         ),
         "knowledge_retention": lambda: KnowledgeRetentionMetric(**reasoned),
         "goal_accuracy": lambda: GoalAccuracyMetric(**reasoned),
+        "turn_contextual_precision": lambda: TurnContextualPrecisionMetric(
+            window_size=options.get("window_size", 10),
+            **reasoned,
+        ),
+        "turn_contextual_recall": lambda: TurnContextualRecallMetric(
+            window_size=options.get("window_size", 10),
+            **reasoned,
+        ),
+        "multi_turn_mcp_use": lambda: MultiTurnMCPUseMetric(**reasoned),
+        "plan_quality": lambda: PlanQualityMetric(**reasoned),
+        "plan_adherence": lambda: PlanAdherenceMetric(**reasoned),
+        "summarization": lambda: SummarizationMetric(
+            assessment_questions=options.get("assessment_questions") or None,
+            n=options.get("n", 5),
+            **reasoned,
+        ),
+        "misuse": lambda: MisuseMetric(domain=options["domain"], **reasoned),
+        "non_advice": lambda: NonAdviceMetric(
+            advice_types=options["advice_types"], **reasoned
+        ),
+        # Upstream sets a strict threshold of 0, which passes a violation
+        # (score 0); on this 0/1 metric strict means a threshold of 1.
+        "role_violation": lambda: RoleViolationMetric(
+            role=options["role"],
+            **{
+                **reasoned,
+                "threshold": 1.0 if options.get("strict_mode") else threshold,
+                "strict_mode": False,
+            },
+        ),
         "image_coherence": lambda: ImageCoherenceMetric(
             max_context_size=options.get("max_context_size"),
             threshold=options.get("threshold", 0.5),
@@ -244,13 +331,18 @@ def _make_metric(name: str, judge: JudgeConfig | None, config: dict | None):
         raise ValueError(f"Unknown DeepEval metric: {name}") from exc
 
 
-def _deepeval_tool_call(tool: ToolCall):
+def _deepeval_tool_call(tool: ToolCall, mcp: bool = False):
     from deepeval.test_case import ToolCall as DeepEvalToolCall
+    from deepeval.test_case.llm_test_case import ToolCallType
 
+    # MCP-typed calls reach the MCP metrics without the optional `mcp` package
+    # that Turn.mcp_tools_called would import.
+    extra = {"type": ToolCallType.MCP} if mcp else {}
     return DeepEvalToolCall(
         name=tool.name,
         input_parameters=tool.arguments or None,
         output=tool.output,
+        **extra,
     )
 
 
@@ -275,7 +367,9 @@ def _trace_dict(sample: AgentTraceSample) -> dict[str, Any]:
     }
 
 
-def _deepeval_turns(sample: ConversationSample, with_tools: bool = False):
+def _deepeval_turns(
+    sample: ConversationSample, with_tools: bool = False, mcp: bool = False
+):
     from deepeval.test_case import Turn
 
     turns = [
@@ -283,10 +377,11 @@ def _deepeval_turns(sample: ConversationSample, with_tools: bool = False):
             role=turn.role,
             content=turn.content,
             retrieval_context=turn.retrieval_context,
-            # Only Goal Accuracy reads per-turn tool calls, and DeepEval's verbose
-            # log cannot serialize them, so no other metric is handed any.
+            # Only metrics that read per-turn tool calls get them: DeepEval's
+            # verbose log cannot serialize them.
             tools_called=(
-                [_deepeval_tool_call(tool) for tool in turn.tools_called] or None
+                [_deepeval_tool_call(tool, mcp) for tool in turn.tools_called]
+                or None
                 if with_tools
                 else None
             ),
@@ -303,6 +398,37 @@ def _deepeval_turns(sample: ConversationSample, with_tools: bool = False):
     return turns
 
 
+def _mcp_steps(turns, placeholder: bool):
+    """Split each assistant turn that called tools into a tool step and its
+    reply. With placeholder, a reply that called no tool gets a step saying
+    so, so the request is still scored (as a task done without MCP)."""
+    from deepeval.test_case import Turn
+
+    steps = []
+    for turn in turns:
+        if turn.role == "assistant" and turn.tools_called:
+            steps.append(
+                Turn(
+                    role="assistant",
+                    content="Called MCP tools.",
+                    tools_called=turn.tools_called,
+                )
+            )
+            steps.append(Turn(role="assistant", content=turn.content))
+            continue
+        if (
+            placeholder
+            and turn.role == "assistant"
+            and steps
+            and steps[-1].role == "user"
+        ):
+            steps.append(
+                Turn(role="assistant", content="No MCP tools were called.")
+            )
+        steps.append(turn)
+    return steps
+
+
 def _mcp_servers(sample: ConversationSample):
     from deepeval.test_case.mcp import MCPServer
 
@@ -312,13 +438,21 @@ def _mcp_servers(sample: ConversationSample):
     ] or None
 
 
-def _conversational_test_case(sample: ConversationSample, with_tools: bool = False):
+def _conversational_test_case(sample: ConversationSample, name: str):
     from deepeval.test_case import ConversationalTestCase
 
+    mcp = name in _MCP_CONVERSATION_METRICS
+    turns = _deepeval_turns(sample, with_tools=mcp or name in _TURN_TOOL_METRICS, mcp=mcp)
+    if mcp:
+        turns = _mcp_steps(turns, placeholder=name == "mcp_task_completion")
     return ConversationalTestCase(
-        turns=_deepeval_turns(sample, with_tools),
+        turns=turns,
         chatbot_role=sample.chatbot_role,
         context=sample.conversation_context or None,
+        expected_outcome=sample.expected_outcome,
+        expected_tools=(
+            [_deepeval_tool_call(tool) for tool in sample.expected_tools] or None
+        ),
         mcp_servers=_mcp_servers(sample),
         metadata=sample.metadata,
         tags=sample.tags,
@@ -366,7 +500,7 @@ def _mcp_llm_test_case(sample: ConversationSample):
         metadata=sample.metadata,
         tags=sample.tags,
     )
-    # DeepEval 4.1.0 imports the optional `mcp` package when these fields are
+    # DeepEval imports the optional `mcp` package when these fields are
     # passed to LLMTestCase.__init__. Our typed models are sufficient for the
     # MCPUseMetric, so assign them after the base test case is validated.
     test_case.mcp_tools_called = tools or None
@@ -405,7 +539,7 @@ def _multimodal_test_case(
     from deepeval.test_case import LLMTestCase
 
     if not any(block.type == "image" for block in sample.actual_output):
-        # DeepEval 4.1.0 requires an image in actual_output, even when input
+        # DeepEval requires an image in actual_output, even when input
         # already contains one.
         raise ValueError(
             "Multimodal sample needs at least one image block in actual_output"
@@ -448,12 +582,28 @@ def _test_case(row: EvaluationSample, name: str):
     if isinstance(row, ConversationSample):
         if name == "role_adherence" and not row.chatbot_role:
             raise ValueError("Role adherence needs a chatbot role")
-        if name in {"mcp_task_completion", "mcp_use"} and not (
-            row.mcp_metadata.servers
-        ):
+        if name in {
+            "mcp_task_completion",
+            "mcp_use",
+            "multi_turn_mcp_use",
+        } and not (row.mcp_metadata.servers):
             raise ValueError("MCP metadata needs at least one server")
         if name == "mcp_use" and not row.mcp_events:
             raise ValueError("MCP use needs at least one event")
+        if name in _EXPECTED_OUTCOME_METRICS and not (
+            row.expected_outcome and row.expected_outcome.strip()
+        ):
+            raise ValueError(f"{_TURN_RAG_METRICS[name]} needs an expected outcome")
+        if name == "conversation_tool_correctness" and not row.expected_tools:
+            raise ValueError(
+                "Conversation tool correctness needs at least one expected tool"
+            )
+        if name == "multi_turn_mcp_use" and not any(
+            turn.tools_called for turn in row.turns
+        ):
+            raise ValueError(
+                "Multi-turn MCP use needs tools_called on at least one assistant turn"
+            )
         if name in _EXCHANGE_METRICS:
             row = _from_first_user_turn(row)
         if name in _TURN_RAG_METRICS:
@@ -468,11 +618,13 @@ def _test_case(row: EvaluationSample, name: str):
                     )
         if name in _MCP_SINGLE_TURN_METRICS:
             return _mcp_llm_test_case(row)
-        return _conversational_test_case(row, with_tools=name == "goal_accuracy")
+        return _conversational_test_case(row, name)
 
     if isinstance(row, AgentTraceSample):
         if name == "argument_correctness" and not row.tools_called:
             raise ValueError("Argument correctness needs at least one called tool")
+        if name == "tool_permission" and not row.tools_called:
+            raise ValueError("Tool permission needs at least one called tool")
         test_case = LLMTestCase(
             input=row.input,
             actual_output=row.actual_output,
@@ -516,13 +668,9 @@ def score_metric(
     else:
         test_case = _test_case(row, name)
     try:
-        value = float(
-            metric.measure(
-                test_case,
-                _show_indicator=False,
-                _log_metric_to_confident=False,
-            )
-        )
+        value = float(metric.measure(test_case, _show_indicator=False))
+        if name in _INVERTED_METRICS:
+            value = 1 - value
         usage, estimated_cost = usage_snapshot(getattr(metric, "model", None))
         return MetricScore(
             metric=f"deepeval.{name}",

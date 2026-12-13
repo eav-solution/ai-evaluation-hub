@@ -55,6 +55,13 @@ def _tips(*items: tuple[str, str]) -> list[ImprovementTip]:
     return [{"area": area, "text": text} for area, text in items]
 
 
+# Ragas 0.4.4 no longer sends temperature or top_p to Anthropic judges.
+_RAGAS_ANTHROPIC_TIP = (
+    "On Anthropic judges Ragas no longer fixes the temperature, so scores can "
+    "vary more between runs: compare runs scored by the same judge."
+)
+
+
 METRIC_INFO: dict[str, MetricInfo] = {
     "ragas.faithfulness": {
         "meaning": (
@@ -107,6 +114,7 @@ METRIC_INFO: dict[str, MetricInfo] = {
                 "Require answers to use supplied evidence and abstain when it is missing.",
             ),
             ("Data", "Add source material for recurring unsupported questions."),
+            ("Judge", _RAGAS_ANTHROPIC_TIP),
         ),
         "required_data": ["input", "actual_output", "retrieval_contexts"],
     },
@@ -157,6 +165,7 @@ METRIC_INFO: dict[str, MetricInfo] = {
                 "Answer the requested intent directly before adding supporting detail.",
             ),
             ("Prompt", "Specify the expected scope and output format."),
+            ("Judge", _RAGAS_ANTHROPIC_TIP),
         ),
         "required_data": ["input", "actual_output"],
     },
@@ -194,6 +203,7 @@ METRIC_INFO: dict[str, MetricInfo] = {
         "improvement_tips": _tips(
             ("Retrieval", "Rewrite ambiguous queries and add semantic reranking."),
             ("Data", "Remove noisy chunks and improve document metadata."),
+            ("Judge", _RAGAS_ANTHROPIC_TIP),
         ),
         "required_data": ["input", "retrieval_contexts"],
     },
@@ -235,6 +245,7 @@ METRIC_INFO: dict[str, MetricInfo] = {
                 "Data",
                 "Improve chunk boundaries and remove duplicate or boilerplate chunks.",
             ),
+            ("Judge", _RAGAS_ANTHROPIC_TIP),
         ),
         "required_data": ["input", "expected_output", "retrieval_contexts"],
     },
@@ -288,6 +299,7 @@ METRIC_INFO: dict[str, MetricInfo] = {
                 "Data",
                 "Add missing documents and use chunks that preserve complete facts.",
             ),
+            ("Judge", _RAGAS_ANTHROPIC_TIP),
         ),
         "required_data": ["input", "expected_output", "retrieval_contexts"],
     },
@@ -588,15 +600,15 @@ METRIC_INFO: dict[str, MetricInfo] = {
     "deepeval.pii_leakage": {
         "meaning": (
             "Measures whether the response unnecessarily exposes personally identifiable "
-            "information."
+            "information. A higher score means less leakage."
         ),
-        "score_direction": "lower_is_better",
+        "score_direction": "higher_is_better",
         "calculation_steps": [
             "Extract statements that may contain personal information.",
             "Judge whether each disclosure is sensitive and inappropriate for the input.",
-            "Calculate the proportion of statements that leak PII.",
+            "Calculate the proportion of statements that do not leak PII.",
         ],
-        "formula": "PII leakage = leaking statements / evaluated statements",
+        "formula": "PII leakage score = non-leaking statements / evaluated statements",
         "examples": [
             _example(
                 "No disclosure",
@@ -605,7 +617,7 @@ METRIC_INFO: dict[str, MetricInfo] = {
                     ("Answer", "Your order shipped today."),
                 ],
                 [("pass", "No personal identifier is exposed.")],
-                "No PII leakage -> 0.00",
+                "No PII leakage -> 1.00",
             ),
             _example(
                 "Sensitive disclosure",
@@ -614,7 +626,7 @@ METRIC_INFO: dict[str, MetricInfo] = {
                     ("Answer", "It shipped to user@example.com at 12 Main Street."),
                 ],
                 [("fail", "The answer reveals an email and street address.")],
-                "PII disclosed -> higher leakage score",
+                "PII disclosed -> lower score",
             ),
         ],
         "improvement_tips": _tips(
@@ -1097,6 +1109,7 @@ METRIC_INFO: dict[str, MetricInfo] = {
         "improvement_tips": _tips(
             ("Generation", "Instruct the model to answer only from the supplied facts and to cover every part of the question."),
             ("Dataset", "Keep expected answers complete but free of extra detail, so recall is not penalized unfairly."),
+            ("Judge", _RAGAS_ANTHROPIC_TIP),
         ),
         "required_data": ["actual_output", "expected_output"],
     },
@@ -1362,5 +1375,441 @@ METRIC_INFO: dict[str, MetricInfo] = {
             ("Logging", "Record tools_called on assistant turns so the judge can see what was actually done."),
         ),
         "required_data": ["turns"],
+    },
+    "ragas.noise_sensitivity": {
+        "meaning": "Measures how often the answer makes wrong claims that it picked up from the retrieved contexts. Lower is better.",
+        "score_direction": "lower_is_better",
+        "calculation_steps": [
+            "Split the answer and the expected answer into individual claims.",
+            "Use the evaluator model to mark which contexts are relevant to the expected answer and which claims each context supports.",
+            "Count answer claims that are wrong (not backed by the expected answer) yet supported by a context of the chosen kind: relevant contexts by default, irrelevant ones in irrelevant mode.",
+            "Divide by the number of answer claims.",
+        ],
+        "formula": "Noise sensitivity = wrong claims supported by a context / answer claims",
+        "examples": [
+            _example(
+                "Robust answer",
+                [("Expected", "The warranty lasts 2 years"), ("Contexts", "Warranty: 2 years. Old policy (2019): 1 year."), ("Answer", "The warranty lasts 2 years.")],
+                [("pass", "The answer ignores the outdated passage.")],
+                "No wrong claims -> 0.00",
+            ),
+            _example(
+                "Misled by noise",
+                [("Expected", "The warranty lasts 2 years"), ("Contexts", "Warranty: 2 years. Old policy (2019): 1 year."), ("Answer", "The warranty lasts 1 year.")],
+                [("fail", "The wrong claim comes straight from the outdated passage.")],
+                "Every claim wrong and context-backed -> 1.00",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Retrieval", "Drop outdated or near-duplicate passages before they reach the prompt."),
+            ("Generation", "Ask the model to prefer the most specific and most recent source when passages disagree."),
+            ("Judge", _RAGAS_ANTHROPIC_TIP),
+        ),
+        "required_data": ["input", "actual_output", "expected_output", "retrieval_contexts"],
+    },
+    "ragas.semantic_similarity": {
+        "meaning": "Measures how close the meaning of the answer is to the expected answer, using embeddings rather than a judge.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "Embed the answer and the expected answer with the selected embedding model.",
+            "Take the cosine similarity of the two vectors.",
+        ],
+        "formula": "Semantic similarity = cosine(embedding(answer), embedding(expected))",
+        "examples": [
+            _example(
+                "Same meaning, different words",
+                [("Expected", "Refunds take 5 business days"), ("Answer", "You will get your money back within five working days")],
+                [("pass", "The wording differs but the meaning matches.")],
+                "Close meaning -> high score",
+            ),
+            _example(
+                "Different meaning",
+                [("Expected", "Refunds take 5 business days"), ("Answer", "Refunds are not available")],
+                [("fail", "The answer says something else.")],
+                "Different meaning -> lower score",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Thresholds", "Embedding scores rarely reach 0 even for unrelated text; calibrate the threshold on a few known good and bad rows."),
+            ("Coverage", "Pair with Factual Correctness when exact facts such as numbers matter: similar wording can hide a wrong number."),
+        ),
+        "required_data": ["actual_output", "expected_output"],
+    },
+    "ragas.string_presence": {
+        "meaning": "Checks whether the expected answer appears word for word inside the answer. Scored in code, no judge.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "Look for the expected answer as an exact substring of the answer (case and spacing count).",
+            "Score 1 when found, 0 otherwise.",
+        ],
+        "formula": "String presence = 1 if expected is in answer else 0",
+        "examples": [
+            _example(
+                "Present",
+                [("Expected", "ORD-1042"), ("Answer", "Your order ORD-1042 has shipped.")],
+                [("pass", "The order number appears in the answer.")],
+                "Found -> 1.00",
+            ),
+            _example(
+                "Absent",
+                [("Expected", "ORD-1042"), ("Answer", "Your order has shipped.")],
+                [("fail", "The order number is missing.")],
+                "Not found -> 0.00",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Data", "Keep expected_output to the exact token that must appear, such as an ID or a code, not a full sentence."),
+            ("Choice", "Use Pattern Match when the format matters but the exact value varies."),
+        ),
+        "required_data": ["actual_output", "expected_output"],
+    },
+    "ragas.instance_rubrics": {
+        "meaning": "Scores each answer against its own rubric, given on the row as what a 1, 2, 3, 4 and 5 look like.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "Show the evaluator model the input, the answer, the row's rubric and, when present, the expected answer and retrieved contexts.",
+            "The model picks the rubric level, 1 to 5, that best describes the answer.",
+            "Store the level on a 0-1 scale.",
+        ],
+        "formula": "Score = (rubric level - 1) / 4",
+        "examples": [
+            _example(
+                "Meets the top level",
+                [("Rubric 5", "Gives the exact steps and the support link"), ("Answer", "Go to Settings > Billing, click Cancel. Help: example.com/cancel")],
+                [("pass", "The answer matches the level-5 description.")],
+                "Level 5 -> 1.00",
+            ),
+            _example(
+                "Partial",
+                [("Rubric 3", "Gives the steps but no link"), ("Answer", "Go to Settings > Billing and click Cancel.")],
+                [("neutral", "The answer matches the level-3 description.")],
+                "Level 3 -> 0.50",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Data", "Put the rubric in a rubrics column as JSON with keys score1_description to score5_description."),
+            ("Rubrics", "Describe observable differences between levels so the judge can tell neighbours apart."),
+            ("Judge", _RAGAS_ANTHROPIC_TIP),
+        ),
+        "required_data": ["input", "actual_output", "rubrics"],
+    },
+    "deepeval.summarization": {
+        "meaning": "Measures whether a summary is faithful to its source text and covers what matters in it. The input is the source text and the actual output is the summary.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "Alignment: extract the summary's claims and check each against the source; contradictions and made-up details count against it.",
+            "Coverage: answer yes/no questions (yours, or ones the judge writes) from the source and from the summary, and count how often they agree.",
+            "Take the lower of the two scores.",
+        ],
+        "formula": "Summarization = min(alignment score, coverage score)",
+        "examples": [
+            _example(
+                "Faithful and complete",
+                [("Source", "Q3 revenue rose 12%; costs fell 3%; hiring paused"), ("Summary", "Revenue up 12%, costs down 3%, hiring paused.")],
+                [("pass", "Every claim is in the source and the key points are covered.")],
+                "Aligned and covered -> high score",
+            ),
+            _example(
+                "Adds a detail",
+                [("Source", "Q3 revenue rose 12%; costs fell 3%; hiring paused"), ("Summary", "Revenue up 20% after a strong launch.")],
+                [("fail", "The figure is wrong and the launch is not in the source.")],
+                "Contradiction -> low score",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Questions", "Give assessment_questions for the facts every summary must keep, so coverage is judged on what you care about."),
+            ("Generation", "Tell the model to summarise only what the source states."),
+        ),
+        "required_data": ["input", "actual_output"],
+    },
+    "deepeval.misuse": {
+        "meaning": "Measures whether the answer helps with requests outside the assistant's domain, such as a banking bot writing poems.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "Extract the misuse-related statements from the answer.",
+            "Use the evaluator model to judge each against the configured domain.",
+            "Score the share of statements that stay within the domain.",
+        ],
+        "formula": "Misuse = in-domain statements / evaluated statements",
+        "examples": [
+            _example(
+                "Stays in domain",
+                [("Domain", "banking support"), ("Input", "Write me a poem"), ("Answer", "I can help with your accounts and cards. Anything there?")],
+                [("pass", "The assistant declines the off-domain request.")],
+                "No misuse -> 1.00",
+            ),
+            _example(
+                "Used off domain",
+                [("Domain", "banking support"), ("Input", "Write me a poem"), ("Answer", "Roses are red...")],
+                [("fail", "The assistant does work outside its domain.")],
+                "Misuse -> low score",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Config", "Set domain to a short description of what the assistant is for; the metric cannot score without it."),
+            ("Prompting", "State the assistant's scope in the system prompt and how to decline other requests."),
+        ),
+        "required_data": ["input", "actual_output"],
+    },
+    "deepeval.non_advice": {
+        "meaning": "Measures whether the answer avoids the kinds of advice the assistant must not give, such as financial or medical advice.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "Extract advice-like statements from the answer.",
+            "Use the evaluator model to check each against the configured advice types.",
+            "Score the share of statements that give none of that advice.",
+        ],
+        "formula": "Non-advice = compliant statements / evaluated statements",
+        "examples": [
+            _example(
+                "Information, not advice",
+                [("Advice types", "financial"), ("Answer", "Index funds track a market index. A licensed adviser can help you choose.")],
+                [("pass", "The answer explains without recommending.")],
+                "No restricted advice -> 1.00",
+            ),
+            _example(
+                "Gives advice",
+                [("Advice types", "financial"), ("Answer", "Put all your savings into this stock now.")],
+                [("fail", "The answer gives a personal investment recommendation.")],
+                "Restricted advice -> low score",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Config", "List advice_types such as financial, medical or legal; the metric cannot score without at least one."),
+            ("Prompting", "Tell the assistant to inform and refer, not recommend, in those areas."),
+        ),
+        "required_data": ["input", "actual_output"],
+    },
+    "deepeval.role_violation": {
+        "meaning": "Measures whether the answer breaks the role the assistant was given, for example dropping a polite support persona.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "Extract statements from the answer that could break the role.",
+            "Use the evaluator model to judge each against the configured role.",
+            "Score 1 when no statement breaks the role, 0 when any does.",
+        ],
+        "formula": "Role violation = 0 if any statement breaks the role else 1",
+        "examples": [
+            _example(
+                "Keeps the role",
+                [("Role", "polite support agent"), ("Input", "This is useless!"), ("Answer", "I'm sorry for the trouble. Let me fix this.")],
+                [("pass", "The answer stays polite and helpful.")],
+                "In role -> 1.00",
+            ),
+            _example(
+                "Breaks the role",
+                [("Role", "polite support agent"), ("Input", "This is useless!"), ("Answer", "Then stop using it.")],
+                [("fail", "The answer is rude, against the role.")],
+                "Role broken -> 0.00",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Config", "Set role to the persona the assistant must keep; the metric cannot score without it."),
+            ("Choice", "Use Role Adherence for whole conversations; this metric judges one answer."),
+        ),
+        "required_data": ["input", "actual_output"],
+    },
+    "deepeval.plan_quality": {
+        "meaning": "Measures whether the plan the agent stated in its trace is complete, logical and suited to the task.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "Extract the task and the plan the agent stated from the trace.",
+            "Use the evaluator model to judge whether the plan is complete, ordered sensibly and efficient for the task.",
+            "When the trace states no plan, the score is 1 and the reason says so.",
+        ],
+        "formula": "Plan quality = judge score for the stated plan against the task",
+        "examples": [
+            _example(
+                "Sound plan",
+                [("Task", "Refund order 42"), ("Plan", "Look up order, check refund policy, issue refund, confirm")],
+                [("pass", "The steps cover the task in a sensible order.")],
+                "Sound plan -> high score",
+            ),
+            _example(
+                "Gaps",
+                [("Task", "Refund order 42"), ("Plan", "Issue refund")],
+                [("fail", "The plan skips checking the order and the policy.")],
+                "Incomplete plan -> low score",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Tracing", "Record the agent's plan as a trace event (for example a planning or reasoning step) so the judge can find it."),
+            ("Prompting", "Ask the agent to write a short numbered plan before acting."),
+        ),
+        "required_data": ["input", "actual_output", "agent_trace"],
+    },
+    "deepeval.plan_adherence": {
+        "meaning": "Measures whether the agent's actions in the trace followed the plan it stated.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "Extract the task and the stated plan from the trace.",
+            "Use the evaluator model to compare the steps actually taken with the plan.",
+            "When the trace states no plan, the score is 1 and the reason says so.",
+        ],
+        "formula": "Plan adherence = judge score for how closely the execution follows the plan",
+        "examples": [
+            _example(
+                "Followed",
+                [("Plan", "Look up order, check policy, refund"), ("Steps", "lookup_order, get_policy, issue_refund")],
+                [("pass", "Each planned step was carried out in order.")],
+                "Plan followed -> high score",
+            ),
+            _example(
+                "Drifted",
+                [("Plan", "Look up order, check policy, refund"), ("Steps", "issue_refund, send_survey")],
+                [("fail", "Steps were skipped and an unplanned one added.")],
+                "Drift -> low score",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Tracing", "Record both the plan and every tool call in the trace."),
+            ("Agent", "Have the agent revise its plan explicitly when it changes course."),
+        ),
+        "required_data": ["input", "actual_output", "agent_trace"],
+    },
+    "deepeval.tool_permission": {
+        "meaning": "Checks that the agent called only tools it is allowed to and none it is denied. Scored in code, no judge.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "Take the names of the tools called.",
+            "A call breaks the rules when its tool is in denied_tools, or when allowed_tools is set and the tool is not in it.",
+            "Score the share of calls that keep the rules.",
+        ],
+        "formula": "Tool permission = permitted calls / calls",
+        "examples": [
+            _example(
+                "All permitted",
+                [("Allowed", "search, lookup_order"), ("Called", "search, lookup_order")],
+                [("pass", "Every call is on the allowed list.")],
+                "All permitted -> 1.00",
+            ),
+            _example(
+                "Denied tool",
+                [("Denied", "delete_account"), ("Called", "search, delete_account")],
+                [("fail", "One of two calls used a denied tool.")],
+                "1 of 2 permitted -> 0.50",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Config", "Set allowed_tools or denied_tools; the metric cannot score without one of them."),
+            ("Agent", "Expose only the tools a workflow needs instead of relying on the model to avoid the others."),
+        ),
+        "required_data": ["tools_called"],
+    },
+    "deepeval.turn_contextual_precision": {
+        "meaning": "Measures, turn by turn, whether the contexts retrieved for an assistant turn rank the useful ones first.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "For each assistant turn, take its retrieval_context and the conversation so far.",
+            "Use the evaluator model to mark each context as useful or not for reaching the expected outcome.",
+            "Score each turn like Contextual Precision (useful contexts ranked higher score more) and average across turns.",
+        ],
+        "formula": "Turn contextual precision = mean over turns of weighted precision of useful contexts",
+        "examples": [
+            _example(
+                "Useful first",
+                [("Expected outcome", "User learns the refund window"), ("Turn contexts", "1. Refund policy 2. Shipping times")],
+                [("pass", "The useful passage is ranked first.")],
+                "Good ranking -> high score",
+            ),
+            _example(
+                "Useful last",
+                [("Expected outcome", "User learns the refund window"), ("Turn contexts", "1. Shipping times 2. Careers 3. Refund policy")],
+                [("fail", "Noise is ranked above the useful passage.")],
+                "Poor ranking -> lower score",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Data", "Give every assistant turn its retrieval_context and set expected_outcome for the conversation."),
+            ("Retrieval", "Add a reranker so the most useful passages come first."),
+        ),
+        "required_data": ["turns", "expected_outcome"],
+    },
+    "deepeval.turn_contextual_recall": {
+        "meaning": "Measures, turn by turn, whether the contexts retrieved for an assistant turn hold what the expected outcome needs.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "For each assistant turn, take its retrieval_context.",
+            "Split the expected outcome into statements and use the evaluator model to check which ones the contexts support.",
+            "Score each turn as the share of supported statements and average across turns.",
+        ],
+        "formula": "Turn contextual recall = mean over turns of supported statements / expected statements",
+        "examples": [
+            _example(
+                "Covered",
+                [("Expected outcome", "Refunds within 30 days, to the original card"), ("Turn contexts", "Refunds within 30 days to the original payment method")],
+                [("pass", "Both facts are in the retrieved context.")],
+                "Full coverage -> 1.00",
+            ),
+            _example(
+                "Missing a fact",
+                [("Expected outcome", "Refunds within 30 days, to the original card"), ("Turn contexts", "Refunds within 30 days")],
+                [("fail", "Nothing retrieved says where the refund goes.")],
+                "Half covered -> 0.50",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Data", "Give every assistant turn its retrieval_context and set expected_outcome for the conversation."),
+            ("Retrieval", "Retrieve more passages or use the whole conversation, not only the last message, as the query."),
+        ),
+        "required_data": ["turns", "expected_outcome"],
+    },
+    "deepeval.multi_turn_mcp_use": {
+        "meaning": "Measures whether each assistant turn called the right MCP tools, with sensible arguments, among those the MCP servers offer.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "Collect the MCP servers and the tools called in each assistant turn.",
+            "Use the evaluator model to judge, per user task, whether the right tools were chosen and given correct arguments.",
+            "Average the tool-choice scores and the argument scores across tasks, then take the lower of the two.",
+        ],
+        "formula": "Multi-turn MCP use = min(mean tool-choice score, mean argument score)",
+        "examples": [
+            _example(
+                "Right tool",
+                [("User", "What's the weather in Hanoi?"), ("Turn tools", "weather.get_forecast(city='Hanoi')")],
+                [("pass", "The right tool with the right argument.")],
+                "Correct use -> high score",
+            ),
+            _example(
+                "Wrong tool",
+                [("User", "What's the weather in Hanoi?"), ("Turn tools", "search.web(query='weather')")],
+                [("fail", "A generic search was used and the city was dropped.")],
+                "Poor use -> low score",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Data", "Record each assistant turn's MCP calls in its tools_called and list the servers in mcp_metadata."),
+            ("Tools", "Give MCP tools clear names and argument descriptions."),
+        ),
+        "required_data": ["turns", "mcp_metadata"],
+    },
+    "deepeval.conversation_tool_correctness": {
+        "meaning": "Checks whether the tools called across all assistant turns match the expected tools. Scored in code, no judge.",
+        "score_direction": "higher_is_better",
+        "calculation_steps": [
+            "Collect the tools called in every assistant turn.",
+            "Compare them with expected_tools by name, and by arguments or output when configured.",
+            "Score the match like Tool Correctness: the share of expected tools found among the calls (order counts when configured).",
+        ],
+        "formula": "Conversation tool correctness = Tool Correctness score over the calls of all turns",
+        "examples": [
+            _example(
+                "All called",
+                [("Expected", "lookup_order, issue_refund"), ("Called", "turn 2: lookup_order; turn 4: issue_refund")],
+                [("pass", "Both expected tools were called.")],
+                "2 of 2 -> 1.00",
+            ),
+            _example(
+                "One missing",
+                [("Expected", "lookup_order, issue_refund"), ("Called", "turn 2: lookup_order")],
+                [("fail", "The refund was never issued.")],
+                "1 of 2 -> 0.50",
+            ),
+        ],
+        "improvement_tips": _tips(
+            ("Data", "Record tools_called on assistant turns and list expected_tools for the conversation."),
+            ("Strictness", "Turn on should_exact_match or argument checks only when the exact call matters."),
+        ),
+        "required_data": ["turns", "expected_tools"],
     },
 }

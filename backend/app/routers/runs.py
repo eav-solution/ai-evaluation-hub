@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.connections import DiscoveryError, discover_models
 from app.deps import get_db, get_workspace
 from app.endpoints import EndpointConfig
-from app.evals.base import MetricAdapter, ResourceRole, SampleKind
+from app.evals.base import MetricAdapter, ResourceRole, SampleKind, missing_config
 from app.evals.registry import METRICS
 from app.evals.snapshots import build_definition_snapshot
 from app.models import (
@@ -178,6 +178,9 @@ def _validate_metric_selection(
                     }
                 )
             raise HTTPException(status_code=422, detail=errors) from exc
+        problem = missing_config(adapter.key, config)
+        if problem:
+            raise HTTPException(status_code=422, detail=problem)
         selected.append((adapter, config))
 
     sample_kinds = {adapter.sample_kind for adapter, _ in selected}

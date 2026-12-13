@@ -32,7 +32,7 @@ def _other_result_details(
         key: value for key, value in sample.items() if key not in typed_fields
     }
     other_sample.update(extra_sample or {})
-    for key in ("metadata", "tags", "source"):
+    for key in ("metadata", "tags", "source", "expected_outcome"):
         if not other_sample.get(key):
             other_sample.pop(key, None)
     source = other_sample.get("source")
@@ -93,6 +93,7 @@ def _result_detail_view(details: dict | None) -> dict:
             "turns",
             "chatbot_role",
             "conversation_context",
+            "expected_tools",
             "mcp_metadata",
             "mcp_events",
             "normalizer_revision",
@@ -107,7 +108,7 @@ def _result_detail_view(details: dict | None) -> dict:
             "trusted_context": None,
             "agent_trace": None,
             "tools_called": None,
-            "expected_tools": None,
+            "expected_tools": sample.get("expected_tools") or None,
             "turns": sample.get("turns"),
             "chatbot_role": sample.get("chatbot_role"),
             "conversation_context": sample.get("conversation_context") or None,

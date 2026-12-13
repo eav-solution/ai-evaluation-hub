@@ -35,6 +35,17 @@ class ToolCall(StrictModel):
     error: str | None = None
 
 
+def _tool_name_shorthand(value):
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        return value  # left for list validation to reject
+    return [{"name": item} if isinstance(item, str) else item for item in value]
+
+
+RUBRIC_KEYS = tuple(f"score{n}_description" for n in range(1, 6))
+
+
 class AgentTraceEvent(StrictModel):
     type: str = Field(min_length=1)
     name: str | None = None
@@ -105,6 +116,21 @@ class SingleTurnSample(SampleMetadata):
     expected_output: str | None = None
     context: list[str] | None = None
     retrieval_contexts: list[str] | None = None
+    # Per-row rubric: what a 1, 2, 3, 4 and 5 look like for this answer.
+    rubrics: dict[str, str] | None = None
+
+    @field_validator("rubrics")
+    @classmethod
+    def five_point_rubric(cls, value):
+        if value is None:
+            return value
+        if set(value) != set(RUBRIC_KEYS):
+            raise ValueError(
+                "rubrics must have exactly the keys " + ", ".join(RUBRIC_KEYS)
+            )
+        if any(not text.strip() for text in value.values()):
+            raise ValueError("rubrics must not contain blank descriptions")
+        return {key: value[key] for key in RUBRIC_KEYS}
 
     @property
     def contexts(self) -> list[str] | None:
@@ -122,10 +148,7 @@ class AgentTraceSample(SampleMetadata):
     @field_validator("expected_tools", mode="before")
     @classmethod
     def tool_name_shorthand(cls, value):
-        return [
-            {"name": item} if isinstance(item, str) else item
-            for item in (value or [])
-        ]
+        return _tool_name_shorthand(value)
 
 
 class ConversationSample(SampleMetadata):
@@ -135,6 +158,14 @@ class ConversationSample(SampleMetadata):
     conversation_context: list[str] = Field(default_factory=list)
     mcp_metadata: MCPMetadata = Field(default_factory=MCPMetadata)
     mcp_events: list[MCPEvent] = Field(default_factory=list)
+    # What a successful conversation should end with.
+    expected_outcome: str | None = None
+    expected_tools: list[ToolCall] = Field(default_factory=list)
+
+    @field_validator("expected_tools", mode="before")
+    @classmethod
+    def tool_name_shorthand(cls, value):
+        return _tool_name_shorthand(value)
 
 
 def conversation_input_preview(sample: "ConversationSample") -> str:

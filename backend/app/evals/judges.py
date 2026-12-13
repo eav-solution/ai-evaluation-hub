@@ -130,7 +130,7 @@ def _split_marker_prompt(prompt: str):
 
     if "[DEEPEVAL:" not in prompt:
         return None
-    # DeepEval 4.1.0 exposes this parser on MLLMImage. Task 4 locks the contract.
+    # DeepEval exposes this parser on MLLMImage. Task 4 locks the contract.
     segments = MLLMImage.parse_multimodal_string(prompt)
     if all(isinstance(segment, str) for segment in segments):
         return None
@@ -203,10 +203,10 @@ def ragas_embeddings(judge: JudgeConfig):
     provider = judge.embedding_provider
     if provider not in _OPENAI_TYPES:
         raise ValueError(
-            "Answer relevancy needs an OpenAI or OpenAI-compatible embedding connection"
+            "Embedding metrics need an OpenAI or OpenAI-compatible embedding connection"
         )
     if not judge.embedding_model:
-        raise ValueError("An embedding model is required for answer relevancy")
+        raise ValueError("An embedding model is required for embedding metrics")
     client = _async_openai_from(
         provider, judge.embedding_base_url, judge.embedding_api_key
     )
