@@ -36,7 +36,11 @@ class ToolCall(StrictModel):
 
 
 def _tool_name_shorthand(value):
-    return [{"name": item} if isinstance(item, str) else item for item in (value or [])]
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        return value  # left for list validation to reject
+    return [{"name": item} if isinstance(item, str) else item for item in value]
 
 
 RUBRIC_KEYS = tuple(f"score{n}_description" for n in range(1, 6))

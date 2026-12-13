@@ -310,6 +310,31 @@ class ToolPermissionConfig(DeepEvalMetricConfig):
         return self
 
 
+# Config a metric cannot score without. The fields default to empty so the
+# catalog can show a default config; runs are refused until they are set.
+_REQUIRED_CONFIG = {
+    "deepeval.misuse": ("domain", "Misuse needs a domain in its config"),
+    "deepeval.non_advice": (
+        "advice_types",
+        "Non-Advice needs at least one advice type in its config",
+    ),
+    "deepeval.role_violation": ("role", "Role Violation needs a role in its config"),
+}
+
+
+def missing_config(key: str, config: dict | None) -> str | None:
+    """Why a validated config cannot be scored yet, or None."""
+    options = config or {}
+    if key in _REQUIRED_CONFIG:
+        field, message = _REQUIRED_CONFIG[key]
+        return None if options.get(field) else message
+    if key == "deepeval.tool_permission" and not (
+        options.get("allowed_tools") or options.get("denied_tools")
+    ):
+        return "Tool Permission needs allowed_tools or denied_tools in its config"
+    return None
+
+
 @dataclass(frozen=True)
 class JudgeConfig:
     provider: str  # 'openai' | 'anthropic' | 'openai_compatible'

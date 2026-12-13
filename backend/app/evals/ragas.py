@@ -179,7 +179,9 @@ def score_metric(
     metric = _make_metric(name, judge, config)
     result = metric.score(**inputs)
     threshold = (config or {}).get("threshold")
-    value = float(result.value)
+    # Float roundoff (1.0000000000000002, 0.9999999999) must not fail a
+    # perfect result; real out-of-range values still fail the range check.
+    value = round(float(result.value), 9)
     if name == "instance_rubrics":
         value = _rubric_score(value)
     usage, estimated_cost = usage_snapshot(getattr(metric, "llm", None))

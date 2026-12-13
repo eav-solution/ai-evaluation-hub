@@ -1,6 +1,6 @@
 from typing import Any
 
-from app.evals.base import JudgeConfig, MetricScore
+from app.evals.base import JudgeConfig, MetricScore, missing_config
 from app.evals.json_schema import model_from_object_schema
 from app.evals.judges import (
     deepeval_llm,
@@ -29,8 +29,10 @@ _INVERTED_METRICS = {"hallucination", "toxicity", "bias"}
 _TURN_TOOL_METRICS = {
     "goal_accuracy",
     "conversation_tool_correctness",
-    "multi_turn_mcp_use",
 }
+# Conversation MCP metrics: upstream only scores a request whose answer spans
+# more than one assistant step, so tool calls become their own step.
+_MCP_CONVERSATION_METRICS = {"mcp_task_completion", "multi_turn_mcp_use"}
 # Upstream pairs each assistant turn with the user turns before it; anything
 # ahead of the first user turn (a greeting) would hide the user's message.
 _EXCHANGE_METRICS = {
@@ -41,6 +43,7 @@ _EXCHANGE_METRICS = {
     "turn_contextual_precision",
     "turn_contextual_recall",
     "conversation_tool_correctness",
+    "mcp_task_completion",
     "multi_turn_mcp_use",
 }
 
@@ -98,18 +101,6 @@ _TURN_RAG_METRICS = {
 _EXPECTED_OUTCOME_METRICS = {"turn_contextual_precision", "turn_contextual_recall"}
 
 
-# Config a metric cannot score without. Empty by default so the catalog can
-# show a default config; a row fails with this message until it is set.
-_REQUIRED_OPTIONS = {
-    "misuse": ("domain", "Misuse needs a domain in the metric config"),
-    "non_advice": (
-        "advice_types",
-        "Non-advice needs at least one advice type in the metric config",
-    ),
-    "role_violation": ("role", "Role violation needs a role in the metric config"),
-}
-
-
 def _make_metric(name: str, judge: JudgeConfig | None, config: dict | None):
     from deepeval.metrics import (
         AgentLoopDetectionMetric,
@@ -154,16 +145,10 @@ def _make_metric(name: str, judge: JudgeConfig | None, config: dict | None):
     from deepeval.test_case import SingleTurnParams, ToolCallParams
 
     options = config or {}
-    if name in _REQUIRED_OPTIONS:
-        field, message = _REQUIRED_OPTIONS[name]
-        if not options.get(field):
-            raise ValueError(message)
-    if name == "tool_permission" and not (
-        options.get("allowed_tools") or options.get("denied_tools")
-    ):
-        raise ValueError(
-            "Tool permission needs allowed_tools or denied_tools in the metric config"
-        )
+    # Runs are refused without it; this guards stored configs and ingestion.
+    problem = missing_config(f"deepeval.{name}", options)
+    if problem:
+        raise ValueError(problem)
     deterministic_names = {
         "tool_correctness",
         "agent_loop_detection",
@@ -315,8 +300,15 @@ def _make_metric(name: str, judge: JudgeConfig | None, config: dict | None):
         "non_advice": lambda: NonAdviceMetric(
             advice_types=options["advice_types"], **reasoned
         ),
+        # Upstream sets a strict threshold of 0, which passes a violation
+        # (score 0); on this 0/1 metric strict means a threshold of 1.
         "role_violation": lambda: RoleViolationMetric(
-            role=options["role"], **reasoned
+            role=options["role"],
+            **{
+                **reasoned,
+                "threshold": 1.0 if options.get("strict_mode") else threshold,
+                "strict_mode": False,
+            },
         ),
         "image_coherence": lambda: ImageCoherenceMetric(
             max_context_size=options.get("max_context_size"),
@@ -406,6 +398,37 @@ def _deepeval_turns(
     return turns
 
 
+def _mcp_steps(turns, placeholder: bool):
+    """Split each assistant turn that called tools into a tool step and its
+    reply. With placeholder, a reply that called no tool gets a step saying
+    so, so the request is still scored (as a task done without MCP)."""
+    from deepeval.test_case import Turn
+
+    steps = []
+    for turn in turns:
+        if turn.role == "assistant" and turn.tools_called:
+            steps.append(
+                Turn(
+                    role="assistant",
+                    content="Called MCP tools.",
+                    tools_called=turn.tools_called,
+                )
+            )
+            steps.append(Turn(role="assistant", content=turn.content))
+            continue
+        if (
+            placeholder
+            and turn.role == "assistant"
+            and steps
+            and steps[-1].role == "user"
+        ):
+            steps.append(
+                Turn(role="assistant", content="No MCP tools were called.")
+            )
+        steps.append(turn)
+    return steps
+
+
 def _mcp_servers(sample: ConversationSample):
     from deepeval.test_case.mcp import MCPServer
 
@@ -415,13 +438,15 @@ def _mcp_servers(sample: ConversationSample):
     ] or None
 
 
-def _conversational_test_case(
-    sample: ConversationSample, with_tools: bool = False, mcp: bool = False
-):
+def _conversational_test_case(sample: ConversationSample, name: str):
     from deepeval.test_case import ConversationalTestCase
 
+    mcp = name in _MCP_CONVERSATION_METRICS
+    turns = _deepeval_turns(sample, with_tools=mcp or name in _TURN_TOOL_METRICS, mcp=mcp)
+    if mcp:
+        turns = _mcp_steps(turns, placeholder=name == "mcp_task_completion")
     return ConversationalTestCase(
-        turns=_deepeval_turns(sample, with_tools, mcp),
+        turns=turns,
         chatbot_role=sample.chatbot_role,
         context=sample.conversation_context or None,
         expected_outcome=sample.expected_outcome,
@@ -593,11 +618,7 @@ def _test_case(row: EvaluationSample, name: str):
                     )
         if name in _MCP_SINGLE_TURN_METRICS:
             return _mcp_llm_test_case(row)
-        return _conversational_test_case(
-            row,
-            with_tools=name in _TURN_TOOL_METRICS,
-            mcp=name == "multi_turn_mcp_use",
-        )
+        return _conversational_test_case(row, name)
 
     if isinstance(row, AgentTraceSample):
         if name == "argument_correctness" and not row.tools_called:

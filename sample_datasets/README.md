@@ -110,7 +110,7 @@ Sample kind: `conversation` — map turns, mcp_metadata (+ mcp_events cho MCP Us
 
 | File | Metric | Điểm kỳ vọng (R1 / R2 / R3) |
 |---|---|---|
-| `deepeval_mcp_task_completion.json` | MCP Task Completion | cao / thấp / giữa |
+| `deepeval_mcp_task_completion.json` | MCP Task Completion — map turns (kèm tools_called mỗi lượt), mcp_metadata | cao / thấp / giữa |
 | `deepeval_mcp_use.json` | MCP Use | cao / thấp / giữa |
 | `deepeval_multi_turn_mcp_use.json` | Multi-turn MCP Use — map turns, mcp_metadata (không cần mcp_events) | cao / thấp / giữa |
 

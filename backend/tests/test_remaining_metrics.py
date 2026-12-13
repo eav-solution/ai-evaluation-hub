@@ -248,13 +248,42 @@ def test_new_configs_validate():
         ("tool_permission", "allowed_tools or denied_tools"),
     ],
 )
-def test_metrics_fail_rows_until_their_required_config_is_set(name, message):
+def test_runs_need_required_config_before_they_start(name, message):
+    from fastapi import HTTPException
+
     from app.evals import deepeval
     from app.evals.registry import METRICS
+    from app.routers.runs import MetricIn, _validate_metric_selection
 
+    fields = {"input", "actual_output", "tools_called", "agent_trace"}
+    with pytest.raises(HTTPException) as refused:
+        _validate_metric_selection([MetricIn(key=f"deepeval.{name}", config={})], fields)
+    assert refused.value.status_code == 422
+    assert message in refused.value.detail
+    # Stored configs that predate the check still fail the row, not score it.
     config = METRICS[f"deepeval.{name}"].default_config()
     with pytest.raises(ValueError, match=message):
         deepeval._make_metric(name, _judge(), config)
+    _validate_metric_selection(
+        [MetricIn(key=f"deepeval.{name}", config=REQUIRED_CONFIG[name])], fields
+    )
+
+
+@pytest.mark.parametrize(("strict", "verdict", "passed"), [
+    (False, "yes", False), (False, "no", True), (True, "yes", False), (True, "no", True),
+])
+def test_role_violation_fails_a_violation_in_strict_mode(monkeypatch, strict, verdict, passed):
+    from deepeval.metrics.role_violation.schema import RoleViolationVerdict
+
+    from app.evals import deepeval
+    from app.evals.judges import deterministic_deepeval_llm
+
+    monkeypatch.setattr(deepeval, "deepeval_llm", lambda judge: deterministic_deepeval_llm())
+    config = {"role": "support agent", "threshold": 0.5, "strict_mode": strict}
+    metric = deepeval._make_metric("role_violation", _judge(), config)
+    metric.verdicts = [RoleViolationVerdict(verdict=verdict, reason="r")]
+    metric.score, metric.error = metric._calculate_score(), None
+    assert metric.is_successful() is passed
 
 
 # --- data --------------------------------------------------------------------
@@ -375,6 +404,7 @@ def test_multi_turn_mcp_use_hands_turn_tools_over_as_mcp_calls(monkeypatch):
     deepeval.score_metric("multi_turn_mcp_use", _conversation(mcp_metadata=servers), _judge(), {})
     call = recorder.test_case.turns[1].tools_called[0]
     assert (call.name, call.type) == ("add", ToolCallType.MCP)
+    assert recorder.test_case.turns[2].content == "Blue."
     assert recorder.test_case.mcp_servers[0].server_name == "calculator"
 
     with pytest.raises(ValueError, match="at least one server"):
@@ -384,6 +414,32 @@ def test_multi_turn_mcp_use_hands_turn_tools_over_as_mcp_calls(monkeypatch):
         deepeval.score_metric(
             "multi_turn_mcp_use", _conversation(turns=bare, mcp_metadata=servers), _judge(), {}
         )
+
+
+@pytest.mark.parametrize(
+    ("name", "relative"),
+    [
+        ("multi_turn_mcp_use", "agentic/mcp/deepeval_multi_turn_mcp_use.json"),
+        ("mcp_task_completion", "agentic/mcp/deepeval_mcp_task_completion.json"),
+    ],
+)
+def test_mcp_samples_give_upstream_a_task_to_score(monkeypatch, name, relative):
+    """Upstream skips a request answered in one step; every sample must count."""
+    from deepeval.metrics import MCPTaskCompletionMetric
+    from deepeval.metrics.utils import get_unit_interactions
+
+    from app.evals import deepeval
+    from app.evals.normalizers import normalize_sample
+
+    recorder = _Recorder()
+    monkeypatch.setattr(deepeval, "_make_metric", lambda *args: recorder)
+    for source in _rows(relative):
+        row = normalize_sample("conversation", source, {"turns": "turns", "mcp_metadata": "mcp_metadata"})
+        deepeval.score_metric(name, row, _judge(), {})
+        units = get_unit_interactions(recorder.test_case.turns)
+        tasks = MCPTaskCompletionMetric._get_tasks(None, units)
+        users = sum(turn.role == "user" for turn in recorder.test_case.turns)
+        assert len(tasks) == users, source["case"]
 
 
 def test_plan_metrics_receive_the_trace(monkeypatch):
@@ -554,3 +610,26 @@ def test_deterministic_new_samples_score_as_documented():
         "agentic/tools/deepeval_conversation_tool_correctness.json",
         {},
     ) == [1.0, 0.0, 0.5]
+
+
+def test_ragas_roundoff_does_not_fail_a_perfect_score(monkeypatch):
+    from app.evals.registry import METRICS
+    from app.evals.samples import SingleTurnSample
+
+    row = SingleTurnSample(input="q", actual_output="a", expected_output="a")
+    for raw in (1.0000000000000002, 0.9999999999):
+        _ragas(monkeypatch, raw)
+        result = METRICS["ragas.semantic_similarity"].score(row, _judge(), {"threshold": 1.0})
+        assert (result.score, result.passed) == (1.0, True)
+
+
+@pytest.mark.parametrize("value", [{"name": "search"}, "search", 5])
+def test_expected_tools_must_be_a_list(value):
+    from pydantic import ValidationError
+
+    from app.evals.samples import AgentTraceSample, ConversationSample
+
+    with pytest.raises(ValidationError):
+        AgentTraceSample(input="i", actual_output="a", agent_trace=[{"type": "t"}], expected_tools=value)
+    with pytest.raises(ValidationError):
+        ConversationSample(turns=[{"role": "user", "content": "hi"}], expected_tools=value)

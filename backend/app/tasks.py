@@ -669,6 +669,9 @@ def evaluate_run(run_id: str) -> None:
                             run.heartbeat_at = datetime.now(timezone.utc)
                             db.commit()
                             try:
+                                if libraries_changed:
+                                    # Scoring would refuse it; skip the call.
+                                    raise ValueError(_LIBRARY_CHANGED)
                                 if run.endpoint_config is None:
                                     raise ValueError(
                                         "Endpoint configuration is missing"
