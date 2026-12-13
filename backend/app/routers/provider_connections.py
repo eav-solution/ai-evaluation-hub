@@ -254,10 +254,38 @@ def update_connection(
         new_api_key = None if new_encrypted_key is None else decrypt_secret(new_encrypted_key)
         _discover_or_422(new_base_url, new_api_key)
 
-    row.name = new_name
-    row.base_url = new_base_url
-    row.encrypted_key = new_encrypted_key
-    db.commit()
+    # Discovery can take seconds. Compare the whole connection we verified at
+    # write time, without holding a database lock during the network request.
+    try:
+        updated = (
+            db.query(ProviderConnection)
+            .filter_by(
+                id=row.id,
+                workspace_id=ws.id,
+                name=row.name,
+                base_url=row.base_url,
+                encrypted_key=row.encrypted_key,
+            )
+            .update(
+                {
+                    "name": new_name,
+                    "base_url": new_base_url,
+                    "encrypted_key": new_encrypted_key,
+                },
+                synchronize_session="fetch",
+            )
+        )
+        if updated != 1:
+            db.rollback()
+            raise HTTPException(
+                status_code=409, detail="Connection changed during update. Reload and try again."
+            )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409, detail="A connection with this name already exists"
+        ) from exc
     return _out(row)
 
 

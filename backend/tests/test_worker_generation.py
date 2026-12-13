@@ -288,6 +288,33 @@ def test_generate_dataset_ignores_redelivery_after_completion(
     assert [record.question for record in records] == ["Reviewed question?"]
 
 
+def test_generation_claim_cannot_adopt_replacement_attempt(db, object_store, monkeypatch):
+    from sqlalchemy import event
+
+    from app import generation, tasks
+    from app.db import SessionLocal
+    from app.models import GenerationJob
+
+    _, _, job = _setup(db, object_store, mode="document", requested=1)
+    first = SessionLocal()
+
+    @event.listens_for(first, "after_commit", once=True)
+    def replace_worker(_session):
+        with SessionLocal() as second:
+            assert second.query(GenerationJob).filter_by(id=job.id, attempt=1).update(
+                {GenerationJob.attempt: 2}
+            ) == 1
+            second.commit()
+
+    calls = []
+    monkeypatch.setattr(tasks, "SessionLocal", lambda: first)
+    monkeypatch.setattr(generation, "generate_qa", lambda *args: calls.append(args))
+    tasks.generate_dataset.run(job.id)
+    db.refresh(job)
+    assert calls == []
+    assert (job.status, job.attempt) == ("running", 2)
+
+
 def test_generate_dataset_claims_pending_job_once(db, object_store, monkeypatch):
     import threading
     from concurrent.futures import ThreadPoolExecutor
@@ -516,3 +543,77 @@ def test_recover_pending_job_whose_message_was_lost(db, object_store, monkeypatc
     assert event.payload == {"job_id": job.id}
     assert dispatched == [event.id]
     assert db.get(GenerationJob, job.id).status == "pending"
+
+
+def test_slow_generation_call_keeps_its_lease(db, object_store, monkeypatch):
+    import time
+
+    from app import generation, tasks
+    from app.config import settings
+    from app.db import SessionLocal
+    from app.models import GenerationJob
+
+    workspace, document, job = _setup(db, object_store, mode="document", requested=1)
+    monkeypatch.setattr(settings, "generation_lease_seconds", 0.03)
+    beats = []
+
+    def slow_generate(text, count, config, language=None):
+        # Stay "in the provider call" until the lease is refreshed.
+        with SessionLocal() as check:
+            started = check.get(GenerationJob, job.id).heartbeat_at
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                check.expire_all()
+                if check.get(GenerationJob, job.id).heartbeat_at > started:
+                    beats.append(True)
+                    break
+                time.sleep(0.01)
+        return [generation.QAItem(question="Q?", answer="A.", context="ctx")]
+
+    monkeypatch.setattr(generation, "generate_qa", slow_generate)
+    tasks.generate_dataset(job.id)
+
+    assert beats == [True]
+    db.expire_all()
+    assert db.get(GenerationJob, job.id).status == "completed"
+
+
+def test_resume_refuses_changed_units_with_the_same_count(
+    db, object_store, monkeypatch
+):
+    import pytest
+
+    from app import generation, tasks
+    from app.models import GenerationJob
+
+    workspace, document, job = _setup(db, object_store)
+    job_id = job.id
+    calls = []
+
+    def first_attempt(text, count, config, language=None):
+        calls.append(text)
+        if len(calls) == 2:
+            raise SystemExit("worker stopped")
+        return [generation.QAItem(question="Kept?", answer="A.", context="")]
+
+    monkeypatch.setattr(generation, "generate_qa", first_attempt)
+    with pytest.raises(SystemExit):
+        tasks.generate_dataset(job_id)
+
+    # Same length, so the same number of units, but different text.
+    key = text_storage_key(workspace.id, document.id)
+    object_store[key] = DOC_TEXT.replace("EvalHub", "EvalBus").encode()
+    db.expire_all()
+    stale = db.get(GenerationJob, job_id)
+    stale.status = "pending"
+    db.commit()
+
+    monkeypatch.setattr(
+        generation, "generate_qa", lambda *args, **kwargs: pytest.fail("resumed")
+    )
+    tasks.generate_dataset(job_id)
+
+    db.expire_all()
+    saved = db.get(GenerationJob, job_id)
+    assert saved.status == "failed"
+    assert "units changed" in saved.error

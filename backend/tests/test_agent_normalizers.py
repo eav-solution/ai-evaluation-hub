@@ -160,6 +160,22 @@ def test_normalize_single_turn_preserves_context_compatibility():
     assert sample.retrieval_contexts == ["retrieved"]
 
 
+@pytest.mark.parametrize(
+    ("cell", "expected"),
+    [('["  ", ""]', None), ("[]", None), ('["kept", " "]', ["kept"])],
+)
+def test_normalize_drops_blank_context_items(cell, expected):
+    from app.evals.normalizers import normalize_sample
+
+    sample = normalize_sample(
+        "single_turn",
+        {"prompt": "q", "answer": "a", "retrieved": cell},
+        {"input": "prompt", "actual_output": "answer", "retrieval_contexts": "retrieved"},
+    )
+
+    assert sample.retrieval_contexts == expected
+
+
 def test_normalize_conversation_from_csv_json_strings():
     from app.evals.normalizers import normalize_sample
 

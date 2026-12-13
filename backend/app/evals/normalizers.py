@@ -75,9 +75,10 @@ def _contexts(value: Any) -> list[str] | None:
         except json.JSONDecodeError:
             parsed = value
         value = parsed
-    if isinstance(value, list):
-        return [text_value(item) for item in value]
-    return [text_value(value)]
+    items = value if isinstance(value, list) else [value]
+    # Blank items are no evidence; with none left the context is missing.
+    texts = [text for text in map(text_value, items) if text.strip()]
+    return texts or None
 
 
 def _sample_source(source_ref: SampleSource | dict[str, Any] | None) -> SampleSource | None:
@@ -124,20 +125,16 @@ def _conversation_sample(
     )
     if "actual_output" in response_fields and "turns" not in response_fields:
         # A live answer without returned turns is the reply being evaluated:
-        # it replaces the dataset's last assistant reply, or follows a
-        # conversation that ends with the user.
+        # replace only a trailing assistant reply. A tool result must keep
+        # the assistant call that requested it and precede the live reply.
         turns = list(sample.turns)
         reply = ConversationTurn(
             role="assistant", content=text_value(response_fields["actual_output"])
         )
-        last = next(
-            (i for i in reversed(range(len(turns))) if turns[i].role == "assistant"),
-            None,
-        )
-        if last is None or turns[-1].role == "user":
-            turns.append(reply)
+        if turns[-1].role == "assistant":
+            turns[-1] = reply
         else:
-            turns[last] = reply
+            turns.append(reply)
         sample.turns = turns
     return sample
 

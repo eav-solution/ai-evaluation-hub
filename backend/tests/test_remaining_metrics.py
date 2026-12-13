@@ -425,7 +425,7 @@ def test_multi_turn_mcp_use_hands_turn_tools_over_as_mcp_calls(monkeypatch):
 )
 def test_mcp_samples_give_upstream_a_task_to_score(monkeypatch, name, relative):
     """Upstream skips a request answered in one step; every sample must count."""
-    from deepeval.metrics import MCPTaskCompletionMetric
+    from deepeval.metrics import MCPTaskCompletionMetric, MultiTurnMCPUseMetric
     from deepeval.metrics.utils import get_unit_interactions
 
     from app.evals import deepeval
@@ -437,9 +437,74 @@ def test_mcp_samples_give_upstream_a_task_to_score(monkeypatch, name, relative):
         row = normalize_sample("conversation", source, {"turns": "turns", "mcp_metadata": "mcp_metadata"})
         deepeval.score_metric(name, row, _judge(), {})
         units = get_unit_interactions(recorder.test_case.turns)
-        tasks = MCPTaskCompletionMetric._get_tasks(None, units)
+        metric = MultiTurnMCPUseMetric if name == "multi_turn_mcp_use" else MCPTaskCompletionMetric
+        tasks = metric._get_tasks(None, units)
         users = sum(turn.role == "user" for turn in recorder.test_case.turns)
         assert len(tasks) == users, source["case"]
+
+
+def test_multi_turn_mcp_use_keeps_a_request_answered_without_tools():
+    from deepeval.metrics import MultiTurnMCPUseMetric
+    from deepeval.metrics.utils import get_unit_interactions
+
+    from app.evals import deepeval
+    from app.evals.samples import ConversationTurn
+
+    row = _conversation(mcp_metadata={"servers": [{"server_name": "calculator"}]})
+    row.turns.extend([
+        ConversationTurn(role="user", content="Add 2 and 3"),
+        ConversationTurn(role="assistant", content="42"),
+    ])
+    case = deepeval._test_case(row, "multi_turn_mcp_use")
+    tasks = MultiTurnMCPUseMetric._get_tasks(None, get_unit_interactions(case.turns))
+    assert len(tasks) == 2
+    assert tasks[1].task.strip() == "Add 2 and 3"
+    assert "42" in tasks[1].steps_taken[-1]
+
+
+# C4/H6: the exact steps upstream shows its judge.
+@pytest.mark.parametrize("name", ["mcp_task_completion", "multi_turn_mcp_use"])
+def test_mcp_steps_upstream_renders(name):
+    from deepeval.metrics import MCPTaskCompletionMetric, MultiTurnMCPUseMetric
+    from deepeval.metrics.utils import get_unit_interactions
+
+    from app.evals import deepeval
+
+    row = _conversation(
+        mcp_metadata={"servers": [{"server_name": "calculator"}]},
+        turns=[
+            {"role": "user", "content": "Book a table"},
+            {"role": "user", "content": "for two"},
+            {"role": "assistant", "content": "Booked."},
+            {"role": "user", "content": "Add 2 and 3"},
+            {
+                "role": "assistant",
+                "content": "5",
+                "tools_called": [{"name": "add", "arguments": {"a": 2, "b": 3}, "output": 5}],
+            },
+        ],
+    )
+    case = deepeval._test_case(row, name)
+    metric = MultiTurnMCPUseMetric if name == "multi_turn_mcp_use" else MCPTaskCompletionMetric
+    tasks = metric._get_tasks(None, get_unit_interactions(case.turns))
+    reply = "Agent's response to user: \n"
+    assert [(task.task, task.steps_taken) for task in tasks] == [
+        (
+            "Book a table\nfor two\n",
+            [
+                reply + "[EvalHub note: no MCP tool calls were recorded for this request]",
+                reply + "Booked.",
+            ],
+        ),
+        (
+            "Add 2 and 3\n",
+            [
+                "Tools called by agent: \n\n<Tool Called>\n\n**This does not appear to user**\n"
+                "Name: add\nArgs: {'a': 2, 'b': 3}\nResult: \n5\n</Tool Called>\n",
+                reply + "5",
+            ],
+        ),
+    ]
 
 
 def test_plan_metrics_receive_the_trace(monkeypatch):

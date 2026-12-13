@@ -121,6 +121,11 @@ def test_endpoint_conversation_scores_the_live_answer(db, monkeypatch):
                 ]
             },
             {"history": [{"role": "user", "content": "q"}]},
+            {"history": [
+                {"role": "user", "content": "q"},
+                {"role": "assistant", "content": "checking", "tools_called": [{"name": "lookup"}]},
+                {"role": "tool", "content": "42"},
+            ]},
         ],
         metrics=[{"key": "test.capture"}],
         kind="conversation",
@@ -146,9 +151,52 @@ def test_endpoint_conversation_scores_the_live_answer(db, monkeypatch):
     assert [[turn.content for turn in sample.turns] for sample in seen] == [
         ["q", "new"],
         ["q", "new"],
+        ["q", "checking", "42", "new"],
     ]
+    assert seen[-1].turns[1].tools_called[0].name == "lookup"
     results = db.query(RunResult).order_by(RunResult.row_index).all()
-    assert [result.actual for result in results] == ["new", "new"]
+    assert [result.actual for result in results] == ["new"] * 3
+
+
+# C3: the endpoint is not sent the dataset reply its answer replaces.
+def test_endpoint_request_omits_the_reply_being_replaced(db, monkeypatch):
+    from app import tasks
+
+    history = [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": "hello"},
+        {"role": "user", "content": "q"},
+        {"role": "assistant", "content": "old"},
+    ]
+    run = _worker_run(
+        db,
+        monkeypatch,
+        schema_map={"turns": "history"},
+        rows=[{"history": history}],
+        metrics=[{"key": "test.capture"}],
+        kind="conversation",
+        mode="endpoint",
+        endpoint_config={
+            "url": "https://example.com/chat",
+            "method": "POST",
+            "headers": {},
+            "body_template": {"history": "{{turns}}"},
+            "response_mappings": {"actual_output": "$.answer"},
+        },
+    )
+    sent = []
+
+    def call_endpoint(config, row, *, encrypted_headers):
+        sent.append([turn.content for turn in row.turns])
+        return "new", {"answer": "new"}, 5.0
+
+    monkeypatch.setattr(tasks, "call_endpoint", call_endpoint)
+    seen = _capture_adapter(monkeypatch, "conversation")
+
+    tasks.evaluate_run.run(run.id)
+
+    assert sent == [["hi", "hello", "q"]]
+    assert [turn.content for turn in seen[0].turns] == ["hi", "hello", "q", "new"]
 
 
 # H5: preflight agrees with the worker; source turns come from the dataset.
@@ -178,6 +226,44 @@ def test_endpoint_conversation_run_needs_dataset_turns(
     )
     assert response.status_code == 422
     assert "turns column" in response.json()["detail"]
+
+
+# C2: every metric that reads per-turn retrieval or tools scores live turns.
+@pytest.mark.parametrize("metric", [
+    "turn_faithfulness", "turn_contextual_relevancy",
+    "turn_contextual_precision", "turn_contextual_recall",
+    "goal_accuracy", "conversation_tool_correctness",
+    "mcp_task_completion", "multi_turn_mcp_use",
+])
+def test_live_per_turn_metrics_require_response_turns(client, auth_headers, db, monkeypatch, metric):
+    from app import tasks
+    from tests.test_runs import _ready_dataset
+
+    workspace, dataset, connection = _ready_dataset(
+        db, schema_map={
+            "turns": "history", "expected_outcome": "reference",
+            "expected_tools": "tools", "mcp_metadata": "mcp",
+        }
+    )
+    catalog = {item["key"]: item for item in client.get("/api/metrics", headers=auth_headers).json()}
+    assert catalog[f"deepeval.{metric}"]["needs_returned_turns"] is True
+    assert catalog["deepeval.knowledge_retention"]["needs_returned_turns"] is False
+    monkeypatch.setattr(tasks, "dispatch_outbox_event", lambda event_id: True)
+    url = f"/api/workspaces/{workspace.id}/runs"
+    mappings = {"actual_output": "$.answer"}
+    body = {
+        "dataset_id": dataset.id,
+        "name": "Live turn RAG",
+        "mode": "endpoint",
+        "metrics": [{"key": f"deepeval.{metric}"}],
+        "judge": {"connection_id": connection.id, "model": "gpt-4.1-mini"},
+        "endpoint_config": {"url": "https://example.com/chat", "response_mappings": mappings},
+    }
+    refused = client.post(url, json=body, headers=auth_headers)
+    assert refused.status_code == 422
+    assert "turns" in refused.json()["detail"]
+    mappings["turns"] = "$.turns"
+    assert client.post(url, json=body, headers=auth_headers).status_code == 201
 
 
 # H8: a record without tool lists cannot "match" another empty list.
@@ -236,6 +322,99 @@ def test_tool_call_f1_keeps_explicit_empty_arguments():
     assert metric.score(exact, None, {}).score == 0.0
     shorthand = normalize_sample("agent_trace", {**base, "expected": ["ping"]}, mapping)
     assert metric.score(shorthand, None, {}).score == 1.0
+
+
+def test_argument_checks_distinguish_empty_arguments_from_wildcards():
+    from app.evals.registry import METRICS
+    from app.evals.samples import AgentTraceSample
+
+    first = {"name": "ping", "arguments": {"id": 1}}
+    empty = {"name": "ping", "arguments": {}}
+
+    def sample(called, expected):
+        return AgentTraceSample(
+            input="q", actual_output="a", agent_trace=[{"type": "tool"}],
+            tools_called=called, expected_tools=expected,
+        )
+
+    correctness = METRICS["deepeval.tool_correctness"]
+    config = correctness.validate_config({"evaluation_params": ["input_parameters"]})
+    assert correctness.score(sample([first], [empty]), None, config).score == 0
+    assert correctness.score(sample([empty], [empty]), None, config).score == 1
+    assert correctness.score(sample([first], ["ping"]), None, config).score == 1
+
+
+def test_tool_f1_reserves_exact_calls_before_matching_wildcards():
+    from app.evals.registry import METRICS
+    from app.evals.samples import AgentTraceSample
+
+    metric = METRICS["ragas.tool_call_f1"]
+    first = {"name": "ping", "arguments": {"id": 1}}
+    second = {"name": "ping", "arguments": {"id": 2}}
+    empty = {"name": "ping", "arguments": {}}
+
+    def score(called, expected):
+        sample = AgentTraceSample(
+            input="q", actual_output="a", agent_trace=[{"type": "tool"}],
+            tools_called=called, expected_tools=expected,
+        )
+        return metric.score(sample, None, {}).score
+
+    for called in ([first, second], [second, first]):
+        assert score(called, [first, "ping"]) == 1
+        assert score(called, ["ping", first]) == 1
+    assert score([first], [first, "ping"]) == 0.6667
+    assert score([empty], ["ping", empty]) == 0.6667
+    assert score([first, second], ["ping"]) == 0.6667
+
+
+# C5/H7: repeated calls and repeated wildcards count as multisets.
+def test_tool_f1_matches_repeated_calls_as_multisets():
+    import itertools
+    import random
+
+    from app.evals.registry import METRICS
+    from app.evals.samples import AgentTraceSample
+
+    metric = METRICS["ragas.tool_call_f1"]
+
+    def score(called, expected):
+        sample = AgentTraceSample(
+            input="q", actual_output="a", agent_trace=[{"type": "tool"}],
+            tools_called=called, expected_tools=expected,
+        )
+        return metric.score(sample, None, {}).score
+
+    def oracle(called, expected):
+        # Every way to give each expected call a distinct called one (or none).
+        best = 0
+        options = [None, *range(len(called))]
+        for picks in itertools.product(options, repeat=len(expected)):
+            used = [p for p in picks if p is not None]
+            if len(used) != len(set(used)):
+                continue
+            if all(
+                p is None
+                or (called[p]["name"] == e["name"] and e["arguments"] in (None, called[p]["arguments"]))
+                for e, p in zip(expected, picks)
+            ):
+                best = max(best, len(used))
+        return round(2 * best / (len(called) + len(expected)), 4)
+
+    a, b, wild = ({"name": "ping", "arguments": {"id": 1}},
+                  {"name": "ping", "arguments": {"id": 2}},
+                  {"name": "ping", "arguments": None})
+    assert score([a, b], [wild, wild]) == 1.0
+    assert score([a], [wild, wild]) == 0.6667
+    assert score([a, a], [a]) == 0.6667
+    assert score([a, a], [a, a]) == 1.0
+
+    rng = random.Random(7)
+    calls = [a, b, {"name": "ping", "arguments": {}}, {"name": "pong", "arguments": {"id": 1}}]
+    for _ in range(300):
+        called = rng.choices(calls, k=rng.randint(0, 4))
+        expected = rng.choices([*calls, wild, {"name": "pong", "arguments": None}], k=rng.randint(1, 4))
+        assert score(called, expected) == oracle(called, expected), (called, expected)
 
 
 # H10: structured answers stay JSON.
@@ -369,8 +548,9 @@ def test_summary_records_strict_mode_threshold(db, monkeypatch):
 
 
 # M16: an embedding-only selection needs no chat judge.
+@pytest.mark.parametrize("with_exact", [False, True])
 def test_embedding_only_run_launches_without_judge(
-    client, auth_headers, db, monkeypatch
+    client, auth_headers, db, monkeypatch, with_exact
 ):
     from app import tasks
     from app.models import Run
@@ -387,6 +567,8 @@ def test_embedding_only_run_launches_without_judge(
         "mode": "static",
         "metrics": [{"key": "ragas.semantic_similarity"}],
     }
+    if with_exact:
+        body["metrics"].append({"key": "deepeval.exact_match"})
     missing = client.post(
         f"/api/workspaces/{workspace.id}/runs", json=body, headers=auth_headers
     )
@@ -409,6 +591,68 @@ def test_embedding_only_run_launches_without_judge(
     assert (judge.provider, judge.model) == (None, None)
     assert judge.embedding_provider == "openai"
     assert judge.embedding_api_key == "sk-test"
+    if with_exact:
+        from app.evals.samples import SingleTurnSample
+
+        row = SingleTurnSample(input="q", actual_output="a", expected_output="a")
+        metric = tasks.METRICS["deepeval.exact_match"]
+        assert metric.score(row, judge, metric.default_config()).score == 1
+
+
+# H4: the worker scores judge-free metrics beside an embedding-only judge.
+def test_worker_scores_exact_match_with_embedding_only_judge(db, monkeypatch):
+    from app import tasks
+    from app.evals.deepeval import DETERMINISTIC_METRICS
+    from app.evals.registry import METRICS
+    from app.models import ProviderConnection, RunResult
+
+    assert {f"deepeval.{name}" for name in DETERMINISTIC_METRICS} == {
+        key
+        for key, adapter in METRICS.items()
+        if adapter.framework == "deepeval" and not adapter.resources()
+    }
+    run = _worker_run(
+        db,
+        monkeypatch,
+        schema_map={"input": "q", "actual_output": "a", "expected_output": "e"},
+        rows=[{"q": "q", "a": "Paris", "e": "Paris"}],
+        metrics=[{"key": "deepeval.exact_match"}, {"key": "ragas.semantic_similarity"}],
+        kind="single_turn",
+    )
+    connection = ProviderConnection(
+        workspace_id=run.workspace_id,
+        name="Gateway",
+        connection_type="openai_compatible",
+        base_url="http://gateway.test/v1",
+    )
+    db.add(connection)
+    db.flush()
+    run.judge_config = {"embedding_connection_id": connection.id, "embedding_model": "emb"}
+    db.commit()
+
+    def embeddings(request):
+        texts = json.loads(request.content)["input"]
+        texts = [texts] if isinstance(texts, str) else texts
+        return httpx.Response(200, json={
+            "object": "list",
+            "model": "emb",
+            "data": [
+                {"object": "embedding", "index": i, "embedding": [1.0, 0.0]}
+                for i in range(len(texts))
+            ],
+            "usage": {"prompt_tokens": 1, "total_tokens": 1},
+        })
+
+    _fake_gateway(monkeypatch, embeddings)
+    tasks.evaluate_run.run(run.id)
+    db.expire_all()
+
+    result = db.query(RunResult).one()
+    assert result.error is None
+    assert {key: value["score"] for key, value in result.scores.items()} == {
+        "deepeval.exact_match": 1.0,
+        "ragas.semantic_similarity": 1.0,
+    }
 
 
 # M19: unsupported schema shapes are a 422, underscore keys are supported.

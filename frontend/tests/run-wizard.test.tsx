@@ -623,6 +623,39 @@ describe("RunWizard", () => {
     expect(screen.queryByLabelText("Tools called JSONPath")).not.toBeInTheDocument();
   });
 
+  it("requires returned turns for live per-turn metrics only", () => {
+    // A tool metric, not RAG: the catalog flag decides, not the category.
+    const metric: Metric = {
+      ...conversationCompleteness, category: "agentic", needs_returned_turns: true,
+      key: "deepeval.goal_accuracy", display_name: "Goal Accuracy",
+    };
+    const answerOnly: Metric = {
+      ...metric, needs_returned_turns: false,
+      key: "deepeval.knowledge_retention", display_name: "Knowledge Retention",
+    };
+    render(
+      <RunWizard workspaceId="workspace-1" initialDatasets={[conversationDataset]}
+        initialMetrics={[metric, answerOnly]} initialConnections={[nativeConnection]} />,
+    );
+
+    fireEvent.click(screen.getByLabelText("Goal Accuracy"));
+    fireEvent.click(screen.getByLabelText("LLM Model"));
+    fireEvent.click(screen.getByRole("option", {name: "gpt-4o"}));
+    const launch = screen.getByRole("button", {name: "Launch evaluation"});
+    expect(launch).toBeEnabled();
+    fireEvent.click(screen.getByLabelText("Live endpoint"));
+    const turns = screen.getByLabelText("Turns JSONPath");
+    expect(turns).toBeRequired();
+    expect(launch).toBeDisabled();
+    fireEvent.change(turns, {target: {value: "$.turns"}});
+    expect(launch).toBeEnabled();
+    fireEvent.change(turns, {target: {value: "  "}});
+    expect(launch).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("Goal Accuracy"));
+    fireEvent.click(screen.getByLabelText("Knowledge Retention"));
+    expect(screen.getByLabelText("Turns JSONPath")).not.toBeRequired();
+  });
+
   it("requires turns when checking a conversation metric without a dataset", () => {
     expect(missingRequirements(conversationCompleteness)).toEqual(["turns"]);
   });
@@ -692,6 +725,29 @@ describe("RunWizard", () => {
       const payload = JSON.parse(String(launchCall?.[1]?.body));
       expect(payload.judge).toBeNull();
     });
+  });
+
+  it("does not launch when Enter is pressed in the metric search", async () => {
+    const user = userEvent.setup();
+    render(
+      <RunWizard
+        workspaceId="workspace-1"
+        initialDatasets={[agentDataset]}
+        initialMetrics={[agentLoop]}
+        initialConnections={[]}
+      />,
+    );
+    await user.click(screen.getByLabelText("Agent Loop Detection"));
+    const launches = () =>
+      mockedApi.mock.calls.filter(([path, init]) => path === "/api/workspaces/workspace-1/runs" && init);
+
+    await user.type(screen.getByLabelText("Search metrics"), "loop{Enter}");
+    expect(launches()).toHaveLength(0);
+    expect(screen.getByLabelText("Agent Loop Detection")).toBeInTheDocument();
+
+    // Control: Enter in an ordinary field still submits the form.
+    await user.type(screen.getByLabelText("Run name"), "{Enter}");
+    await waitFor(() => expect(launches()).toHaveLength(1));
   });
 
   it("shows judge controls when Task Completion is selected", () => {

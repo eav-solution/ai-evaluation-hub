@@ -2,7 +2,7 @@ from collections.abc import Iterator
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import HTMLResponse, StreamingResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.db import SessionLocal
 from app.deps import get_db, get_workspace
@@ -25,6 +25,7 @@ def _summaries(run_id: str, workspace_id: str, db: Session) -> list[RunSummary]:
 def _results_query(run_id: str, workspace_id: str, db: Session):
     return (
         db.query(RunResult)
+        .options(defer(RunResult.response_snapshot))
         .filter_by(run_id=run_id, workspace_id=workspace_id)
         .order_by(RunResult.row_index)
     )

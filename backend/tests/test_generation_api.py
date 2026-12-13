@@ -713,6 +713,12 @@ def test_download_records_csv_excludes_deleted_and_escapes(
     assert records[0]["question"] not in {row["question"] for row in rows}
     # Spreadsheets must not run the cell as a formula.
     assert "'" + tricky in {row["answer"] for row in rows}
+    # Uploaded back as a dataset, the cell holds the original value again.
+    from app.datasets import parse_dataset
+
+    reimported = parse_dataset(response.content, "csv", 100)
+    assert tricky in {row["answer"] for row in reimported}
+    assert all(not row["answer"].startswith("'") for row in reimported)
 
 
 def test_download_records_csv_requires_completed(

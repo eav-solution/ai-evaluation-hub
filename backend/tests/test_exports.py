@@ -409,3 +409,30 @@ def test_csv_exports_neutralise_formulas(client, auth_headers, db):
     rows = list(csv.DictReader(io.StringIO(render_csv(run, results))))
     assert rows[0]["input"] == "'=cmd|' /C calc'!A0"
     assert rows[0]["estimated_cost"] == "0.0012"
+
+
+def test_report_reads_never_load_response_snapshots(client, auth_headers, db):
+    from sqlalchemy import event
+
+    from app.db import engine
+
+    workspace, run, _summaries, results = _completed_run(db)
+    results[0].response_snapshot = {"text": "x" * 1000, "truncated": False}
+    db.commit()
+    statements = []
+
+    def record(_conn, _cursor, statement, *_args):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        base = f"/api/workspaces/{workspace.id}/runs/{run.id}"
+        for path in ("/report.html", "/results.csv", "/results.json", "/results"):
+            assert client.get(base + path, headers=auth_headers).status_code == 200
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+    # count(*) over a subquery never reads the unused columns.
+    reads = [sql for sql in statements if not sql.startswith("SELECT count(")]
+    assert any("FROM run_results" in sql for sql in reads)
+    assert not any("response_snapshot" in sql for sql in reads)

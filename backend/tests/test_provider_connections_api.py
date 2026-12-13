@@ -234,6 +234,94 @@ def test_patch_base_url_never_carries_the_stored_key(client, auth_headers, fake_
     assert fake_discovery[-1] == {"base_url": "http://other/v1", "api_key": None}
 
 
+def test_key_rotation_cannot_overwrite_a_concurrent_destination_change(
+    client, auth_headers, fake_discovery, db, monkeypatch
+):
+    from app.models import ProviderConnection
+    from app.routers import provider_connections
+
+    base = f"/api/workspaces/{_ws(client, auth_headers)}/provider-connections"
+    old, new = "https://old.example/v1", "https://new.example/v1"
+    connection = client.post(
+        base,
+        json={"connection_type": "openai_compatible", "name": "C",
+              "base_url": old, "api_key": "old-key"},
+        headers=auth_headers,
+    ).json()
+    url = f"{base}/{connection['id']}"
+
+    # Another request commits between the first request's read and write.
+    def discover(base_url, key):
+        if base_url == old:
+            assert key == "rotated-for-old"
+            changed = client.patch(
+                url, json={"base_url": new, "clear_api_key": True}, headers=auth_headers
+            )
+            assert changed.status_code == 200
+        return ["chat"]
+
+    monkeypatch.setattr(provider_connections, "discover_models", discover)
+    rotated = client.patch(url, json={"api_key": "rotated-for-old"}, headers=auth_headers)
+    assert rotated.status_code == 409
+    saved = db.get(ProviderConnection, connection["id"])
+    assert (saved.base_url, saved.encrypted_key) == (new, None)
+
+
+def _custom_connection(client, auth_headers, base_url):
+    base = f"/api/workspaces/{_ws(client, auth_headers)}/provider-connections"
+    connection = client.post(
+        base,
+        json={"connection_type": "openai_compatible", "name": "C",
+              "base_url": base_url, "api_key": "old-key"},
+        headers=auth_headers,
+    ).json()
+    return f"{base}/{connection['id']}", connection["id"]
+
+
+def test_destination_change_loses_to_a_concurrent_key_change(
+    client, auth_headers, fake_discovery, db, monkeypatch
+):
+    from app.models import ProviderConnection
+    from app.routers import provider_connections
+    from app.security import decrypt_secret
+
+    old, new = "https://old.example/v1", "https://new.example/v1"
+    url, connection_id = _custom_connection(client, auth_headers, old)
+
+    def discover(base_url, key):
+        if base_url == new:
+            rotated = client.patch(url, json={"api_key": "rotated"}, headers=auth_headers)
+            assert rotated.status_code == 200
+        return ["chat"]
+
+    monkeypatch.setattr(provider_connections, "discover_models", discover)
+    moved = client.patch(
+        url, json={"base_url": new, "api_key": "new-key"}, headers=auth_headers
+    )
+    assert moved.status_code == 409
+    saved = db.get(ProviderConnection, connection_id)
+    assert saved.base_url == old
+    assert decrypt_secret(saved.encrypted_key) == "rotated"
+
+
+def test_update_returns_409_when_the_connection_is_deleted_meanwhile(
+    client, auth_headers, fake_discovery, db, monkeypatch
+):
+    from app.models import ProviderConnection
+    from app.routers import provider_connections
+
+    url, connection_id = _custom_connection(client, auth_headers, "https://old.example/v1")
+
+    def discover(base_url, key):
+        assert client.delete(url, headers=auth_headers).status_code == 204
+        return ["chat"]
+
+    monkeypatch.setattr(provider_connections, "discover_models", discover)
+    response = client.patch(url, json={"api_key": "rotated"}, headers=auth_headers)
+    assert response.status_code == 409
+    assert db.get(ProviderConnection, connection_id) is None
+
+
 def test_models_endpoint(client, auth_headers, fake_discovery):
     ws = _ws(client, auth_headers)
     conn = client.post(

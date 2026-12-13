@@ -4,6 +4,15 @@ from io import StringIO
 from itertools import islice
 
 _DECODER = json.JSONDecoder()
+# A spreadsheet runs text starting with these as a formula.
+FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_unescaped(value):
+    """Undo reports.csv_safe, so an exported CSV uploads with its own values."""
+    if isinstance(value, str) and value[:1] == "'" and value[1:2] in FORMULA_PREFIXES:
+        return value[1:]
+    return value
 
 
 def _skip_space(text: str, pos: int) -> int:
@@ -46,7 +55,10 @@ def parse_dataset(data: bytes, format: str, max_rows: int) -> list[dict]:
 
     try:
         if format == "csv":
-            items = csv.DictReader(StringIO(text))
+            items = (
+                {key: _csv_unescaped(value) for key, value in item.items()}
+                for item in csv.DictReader(StringIO(text))
+            )
         elif format == "json":
             items = _json_array_items(text)
         elif format == "jsonl":

@@ -124,23 +124,30 @@ export function GenerateWizard({ workspaceId }: { workspaceId: string }) {
 
   async function upload(event: ChangeEvent<HTMLInputElement>) {
     if (!event.target.files?.length) return;
+    const files = Array.from(event.target.files);
     setBusy(true);
     setError("");
-    const form = new FormData();
-    for (const file of Array.from(event.target.files)) form.append("files", file);
-    try {
-      const uploaded = await api<DocumentFile[]>(
-        `/api/workspaces/${workspaceId}/documents`,
-        { method: "POST", body: form },
-      );
-      setDocuments((current) => [...uploaded, ...current]);
-      setSelected((current) => [...current, ...uploaded.map((doc) => doc.id)]);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Upload failed");
-    } finally {
-      setBusy(false);
-      event.target.value = "";
+    // One file per request: several large files in one body exceed the proxy's
+    // request size limit. A failed file does not stop the others.
+    const failures: string[] = [];
+    for (const file of files) {
+      const form = new FormData();
+      form.append("files", file);
+      try {
+        const uploaded = await api<DocumentFile[]>(
+          `/api/workspaces/${workspaceId}/documents`,
+          { method: "POST", body: form },
+        );
+        setDocuments((current) => [...uploaded, ...current]);
+        setSelected((current) => [...current, ...uploaded.map((doc) => doc.id)]);
+      } catch (reason) {
+        const message = reason instanceof Error ? reason.message : "Upload failed";
+        failures.push(message.startsWith(file.name) ? message : `${file.name}: ${message}`);
+      }
     }
+    setError(failures.join(" · "));
+    setBusy(false);
+    event.target.value = "";
   }
 
   const selectedDocs = documents.filter((doc) => selected.includes(doc.id));
@@ -615,8 +622,12 @@ function ReviewTable({
           current
             ? {
               ...current,
+              // Take only the fields this request saved: a slower response for
+              // another field must not roll that field back in the UI.
               records: current.records.map((item) =>
-                item.id === fresh.id ? fresh : item,
+                item.id === fresh.id
+                  ? { ...item, ...Object.fromEntries(Object.keys(body).map((key) => [key, fresh[key as keyof GenerationRecord]])) }
+                  : item,
               ),
             }
             : current,

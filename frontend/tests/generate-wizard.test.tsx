@@ -581,6 +581,36 @@ describe("GenerateWizard", () => {
     expect(screen.getByRole("button", { name: "Delete guide.md" })).toBeInTheDocument();
   });
 
+  it("uploads documents one per request and reports each failed file", async () => {
+    const posted: string[][] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const path = String(input);
+        if (path.endsWith("/documents") && init?.method === "POST") {
+          const names = (init.body as FormData).getAll("files").map((file) => (file as File).name);
+          posted.push(names);
+          if (names[0] === "big.pdf") return jsonResponse({ detail: "Request too large" }, 413);
+          return jsonResponse([{ ...documentFile, id: "doc-2", filename: names[0] }], 201);
+        }
+        if (path.endsWith("/documents")) return jsonResponse([]);
+        if (path.endsWith("/provider-connections")) return jsonResponse([]);
+        if (path.endsWith("/generation-jobs")) return jsonResponse([]);
+        throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${path}`);
+      }),
+    );
+    const user = userEvent.setup();
+    render(<GenerateWizard workspaceId="ws-1" />);
+    await user.upload(await screen.findByLabelText("Upload documents"), [
+      new File(["x"], "big.pdf", { type: "application/pdf" }),
+      new File(["y"], "notes.md", { type: "text/markdown" }),
+    ]);
+
+    expect(await screen.findByText("big.pdf: Request too large")).toBeInTheDocument();
+    expect(posted).toEqual([["big.pdf"], ["notes.md"]]);
+    expect(screen.getByRole("checkbox", { name: /notes\.md/ })).toBeChecked();
+  });
+
   it("keeps a failed edit blocking download after another edit succeeds", async () => {
     let answerSaved = false;
     vi.stubGlobal(
@@ -660,6 +690,49 @@ describe("GenerateWizard", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Download CSV" })).toBeEnabled();
     });
+  });
+
+  it("keeps each field from its own response when edits resolve out of order", async () => {
+    const requests: { body: Record<string, unknown>; resolve: (response: Response) => void }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const path = String(input);
+        if (path.endsWith("/documents")) return jsonResponse([]);
+        if (path.endsWith("/provider-connections")) return jsonResponse([]);
+        if (path.endsWith("/generation-jobs")) return jsonResponse([completedJob]);
+        if (path.includes("/records?") && !init?.method) {
+          return jsonResponse({ records: [generatedRecord], page: 1, page_size: 50, total: 1 });
+        }
+        if (init?.method === "PATCH") {
+          return new Promise<Response>((resolve) => {
+            requests.push({ body: JSON.parse(String(init.body)), resolve });
+          });
+        }
+        throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${path}`);
+      }),
+    );
+    const user = userEvent.setup();
+    render(<GenerateWizard workspaceId="ws-1" />);
+    await user.click(await screen.findByRole("button", { name: "Review" }));
+    const answer = await screen.findByLabelText("Answer 1");
+    await user.clear(answer);
+    await user.type(answer, "Edited answer");
+    await user.click(screen.getByRole("button", { name: "Delete record 1" }));
+    expect(requests.map((request) => request.body)).toEqual([
+      { answer: "Edited answer" },
+      { deleted: true },
+    ]);
+
+    // The server applied the answer first, so its response predates the delete
+    // but arrives last.
+    await act(async () => {
+      requests[1].resolve(jsonResponse({ ...generatedRecord, answer: "Edited answer", deleted: true }));
+    });
+    await act(async () => {
+      requests[0].resolve(jsonResponse({ ...generatedRecord, answer: "Edited answer" }));
+    });
+    expect(screen.getByRole("button", { name: "Restore record 1" })).toBeInTheDocument();
   });
 
   it("queues a server-value revert behind an in-flight edit", async () => {

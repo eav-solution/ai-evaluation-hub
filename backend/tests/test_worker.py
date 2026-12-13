@@ -43,6 +43,29 @@ def _one_row_run(db, *, name="One row"):
     return run
 
 
+def test_claim_cannot_adopt_replacement_workers_attempt(db):
+    from sqlalchemy import event
+
+    from app import tasks
+    from app.db import SessionLocal
+    from app.models import Run
+
+    run_id = _one_row_run(db).id
+    with SessionLocal() as first:
+        @event.listens_for(first, "after_commit", once=True)
+        def replace_worker(_session):
+            with SessionLocal() as second:
+                second.query(Run).filter_by(id=run_id, attempt=1).update(
+                    {Run.status: "pending"}
+                )
+                second.commit()
+                assert tasks._claim_work(second, Run, run_id)[1] == 2
+
+        _, attempt = tasks._claim_work(first, Run, run_id)
+        assert attempt == 1
+        assert not tasks._lock_if_owner(first, run_id, attempt)
+
+
 def test_normalizer_keeps_trusted_and_retrieval_contexts_distinct():
     from app.evals.normalizers import normalize_sample
 
@@ -494,7 +517,8 @@ def test_recover_stale_evaluation_run_requeues_outbox(db, monkeypatch):
     stored_run = db.get(Run, run.id)
     event = db.query(OutboxEvent).filter_by(dedupe_key=f"evaluation:{run.id}").one()
     assert stored_run.status == "pending"
-    assert stored_run.heartbeat_at is None
+    # A pending row's heartbeat records when it was last dispatched.
+    assert stored_run.heartbeat_at is not None
     assert event.payload == {"run_id": run.id}
     assert dispatched == [event.id]
 
@@ -700,3 +724,149 @@ def test_recover_pending_run_whose_message_was_lost(db, monkeypatch):
         db.query(OutboxEvent).filter_by(dedupe_key=f"evaluation:{fresh.id}").count()
         == 0
     )
+
+
+def test_worker_never_loads_response_snapshots(db, monkeypatch):
+    from sqlalchemy import event
+
+    from app import storage, tasks
+    from app.db import engine
+    from app.evals.base import MetricScore
+    from app.models import Run
+
+    run = _one_row_run(db, name="Snapshot")
+    monkeypatch.setattr(
+        storage, "get_object", lambda key: b'[{"prompt":"one","answer":"a"}]'
+    )
+    monkeypatch.setattr(
+        tasks,
+        "METRICS",
+        {
+            "test.score": _score_adapter(
+                lambda row, judge, config: MetricScore("test.score", 1.0, "ok", True)
+            )
+        },
+    )
+    statements = []
+
+    def record(_conn, _cursor, statement, *_args):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        tasks.evaluate_run.run(run.id)
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+    db.expire_all()
+    assert db.get(Run, run.id).status == "completed"
+    reads = [sql for sql in statements if sql.lstrip().startswith("SELECT")]
+    assert any("FROM run_results" in sql for sql in reads)
+    assert not any("response_snapshot" in sql for sql in reads)
+
+
+def test_lost_pending_run_is_resent_once_per_lease(db, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from app import tasks
+    from app.models import OutboxEvent, Run
+
+    run = _one_row_run(db, name="Long queue")
+    run.created_at = datetime.now(timezone.utc) - timedelta(hours=1)
+    db.commit()
+    sent = []
+
+    def publish(event_id):
+        # The broker took the message: the event is gone, the run still queued.
+        sent.append(event_id)
+        db.query(OutboxEvent).filter_by(id=event_id).delete()
+        db.commit()
+
+    monkeypatch.setattr(tasks, "dispatch_outbox_event", publish)
+    tasks.recover_stale_evaluation_runs()
+    tasks.recover_stale_evaluation_runs()
+    assert len(sent) == 1
+
+    db.expire_all()
+    db.get(Run, run.id).heartbeat_at = datetime.now(timezone.utc) - timedelta(hours=1)
+    db.commit()
+    tasks.recover_stale_evaluation_runs()
+    assert len(sent) == 2
+
+
+def test_takeover_right_after_claim_leaves_stale_worker_idle(db, monkeypatch):
+    from sqlalchemy import event
+
+    from app import storage, tasks
+    from app.db import SessionLocal
+    from app.evals.base import MetricScore
+    from app.models import Run, RunResult
+
+    run_id = _one_row_run(db, name="Claim takeover").id
+    monkeypatch.setattr(
+        storage, "get_object", lambda key: b'[{"prompt":"one","answer":"a"}]'
+    )
+    calls = []
+    monkeypatch.setattr(
+        tasks,
+        "METRICS",
+        {
+            "test.score": _score_adapter(
+                lambda row, judge, config: calls.append(row)
+                or MetricScore("test.score", 1.0, "ok", True)
+            )
+        },
+    )
+
+    @event.listens_for(SessionLocal, "after_commit", once=True)
+    def recover_and_reclaim(_session):
+        # Recovery and a second worker win the run right after the claim.
+        with SessionLocal() as other:
+            other.query(Run).filter_by(id=run_id).update({Run.status: "pending"})
+            other.commit()
+            assert tasks._claim_work(other, Run, run_id)[1] == 2
+
+    try:
+        tasks.evaluate_run.run(run_id)
+    finally:
+        if event.contains(SessionLocal, "after_commit", recover_and_reclaim):
+            event.remove(SessionLocal, "after_commit", recover_and_reclaim)
+    assert calls == []
+    assert db.query(RunResult).filter_by(run_id=run_id).count() == 0
+
+    # The worker that holds attempt 2 runs the row to completion.
+    monkeypatch.setattr(
+        tasks, "_claim_work", lambda session, model, item_id: (session.get(model, item_id), 2)
+    )
+    tasks.evaluate_run.run(run_id)
+    db.expire_all()
+    stored = db.get(Run, run_id)
+    assert (stored.status, stored.attempt) == ("completed", 2)
+    assert len(calls) == 1
+
+
+def test_concurrent_claims_of_one_run_have_one_winner(db, wait_for_lock_wait):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from sqlalchemy import event
+
+    from app import tasks
+    from app.db import SessionLocal
+    from app.models import Run
+
+    run_id = _one_row_run(db, name="Claim race").id
+    with ThreadPoolExecutor(max_workers=1) as executor, SessionLocal() as first, SessionLocal() as second:
+        losing = {}
+
+        @event.listens_for(first, "before_commit", once=True)
+        def race(_session):
+            # The second claim blocks on the first one's uncommitted UPDATE.
+            losing["claim"] = executor.submit(tasks._claim_work, second, Run, run_id)
+            wait_for_lock_wait()
+
+        assert tasks._claim_work(first, Run, run_id)[1] == 1
+        assert losing["claim"].result(timeout=10) is None
+
+    db.expire_all()
+    stored = db.get(Run, run_id)
+    assert (stored.status, stored.attempt) == ("running", 1)

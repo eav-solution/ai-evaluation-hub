@@ -92,7 +92,7 @@ Loop Detection: R2 là vòng lặp settings→home→settings (0.35 là **sàn �
 
 Expected tools: `get_weather` + `send_email`. R1 gọi đúng cả 2, R2 gọi 2 tool khác hẳn, R3 đúng 1 sai 1. Giữ config mặc định (không bật exact match / ordering).
 
-Argument Correctness và Tool Call F1 dùng cùng kịch bản nhưng sai ở **tham số**: R2 gọi đúng tên tool nhưng sai thành phố và người nhận, R3 đúng 1 call sai 1 call. Tool Call F1 chỉ tính khớp khi tên **và** tham số giống hệt expected, nên R2 ra 0.0 dù tên tool đúng.
+Argument Correctness và Tool Call F1 dùng cùng kịch bản nhưng sai ở **tham số**: R2 gọi đúng tên tool nhưng sai thành phố và người nhận, R3 đúng 1 call sai 1 call. Tool Call F1 chỉ tính khớp khi tên **và** tham số giống hệt expected, nên R2 ra 0.0 dù tên tool đúng. Mỗi call expected khớp tối đa một call thực tế (đếm theo multiset): call lặp lại tính mỗi lần, và một expected chỉ ghi tên tool khớp đúng một call cùng tên.
 
 ### `agentic/conversational/`
 
@@ -115,6 +115,8 @@ Sample kind: `conversation` — map turns, mcp_metadata (+ mcp_events cho MCP Us
 | `deepeval_multi_turn_mcp_use.json` | Multi-turn MCP Use — map turns, mcp_metadata (không cần mcp_events) | cao / thấp / giữa |
 
 Multi-turn MCP Use đọc tool MCP trong `tools_called` của từng lượt assistant: hỏi `2 + 3` rồi `4 x 5`. R1 gọi `add` và `multiply` đúng; R2 gọi `get_weather` cả 2 lượt; R3 đúng 1 lượt.
+
+Với live endpoint, MCP Task Completion và Multi-turn MCP Use cần **Turns JSONPath** trả về `tools_called` của từng lượt. Lượt assistant không gọi tool nào được đưa cho judge kèm ghi chú `[EvalHub note: no MCP tool calls were recorded for this request]`.
 
 Kịch bản: hỏi tính `2 + 3` qua calculator-server. R1 gọi tool `add` đúng args đúng kết quả; R2 gọi `get_weather` cho câu hỏi số học + bịa đáp án; R3 một call đúng + một call sai.
 

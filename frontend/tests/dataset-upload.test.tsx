@@ -235,6 +235,31 @@ describe("DatasetUpload batch upload", () => {
     expect(screen.getByRole("button", {name: "Upload 1 file"})).toBeEnabled();
     expect(mockedApi).not.toHaveBeenCalled();
   });
+
+  it("does not upload a fast file while a slow one is still counting", async () => {
+    mockUploadApi();
+    const user = userEvent.setup();
+    render(<DatasetUpload workspaceId="w1" onComplete={() => {}} />);
+
+    let resolveText!: (value: string) => void;
+    const slow = csvFile("slow.csv", 1);
+    Object.defineProperty(slow, "text", {
+      value: () => new Promise<string>((resolve) => {
+        resolveText = resolve;
+      }),
+    });
+
+    await user.upload(filePicker(), [csvFile("fast.csv", 1), slow]);
+    expect(await screen.findByText("1 record")).toBeInTheDocument();
+    // Uploading now would finish the batch and strand slow.csv as staged.
+    expect(screen.getByRole("button", {name: "Upload 1 file"})).toBeDisabled();
+
+    await act(async () => {
+      resolveText("input,actual_output\nq,a\n");
+    });
+    await user.click(screen.getByRole("button", {name: "Upload 2 files"}));
+    await waitFor(() => expect(screen.getAllByText("2 columns mapped")).toHaveLength(2));
+  });
 });
 
 describe("DatasetUpload results", () => {

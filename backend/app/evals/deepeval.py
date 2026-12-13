@@ -33,6 +33,15 @@ _TURN_TOOL_METRICS = {
 # Conversation MCP metrics: upstream only scores a request whose answer spans
 # more than one assistant step, so tool calls become their own step.
 _MCP_CONVERSATION_METRICS = {"mcp_task_completion", "multi_turn_mcp_use"}
+# Scored without a judge model: built with no judge client at all.
+DETERMINISTIC_METRICS = {
+    "tool_correctness",
+    "agent_loop_detection",
+    "exact_match",
+    "pattern_match",
+    "conversation_tool_correctness",
+    "tool_permission",
+}
 # Upstream pairs each assistant turn with the user turns before it; anything
 # ahead of the first user turn (a greeting) would hide the user's message.
 _EXCHANGE_METRICS = {
@@ -109,6 +118,12 @@ _TURN_RAG_METRICS = {
     "turn_contextual_recall": "Turn contextual recall",
 }
 _EXPECTED_OUTCOME_METRICS = {"turn_contextual_precision", "turn_contextual_recall"}
+# Conversation metrics that read per-turn retrieval context or tool calls. A
+# live run must score the turns its endpoint returned, not the dataset's.
+RETURNED_TURN_METRICS = frozenset(
+    f"deepeval.{name}"
+    for name in (*_TURN_RAG_METRICS, *_TURN_TOOL_METRICS, *_MCP_CONVERSATION_METRICS)
+)
 
 
 def _make_metric(name: str, judge: JudgeConfig | None, config: dict | None):
@@ -159,17 +174,11 @@ def _make_metric(name: str, judge: JudgeConfig | None, config: dict | None):
     problem = missing_config(f"deepeval.{name}", options)
     if problem:
         raise ValueError(problem)
-    deterministic_names = {
-        "tool_correctness",
-        "agent_loop_detection",
-        "exact_match",
-        "pattern_match",
-        "conversation_tool_correctness",
-        "tool_permission",
-    }
-    if judge is None and name not in deterministic_names:
-        raise ValueError(f"DeepEval metric '{name}' requires a judge")
-    judge_model = deepeval_llm(judge) if judge is not None else None
+    judge_model = None
+    if name not in DETERMINISTIC_METRICS:
+        if judge is None:
+            raise ValueError(f"DeepEval metric '{name}' requires a judge")
+        judge_model = deepeval_llm(judge)
     threshold = options.get("threshold", 0.5)
     if name in _INVERTED_METRICS:
         threshold = 1 - threshold
@@ -350,7 +359,8 @@ def _deepeval_tool_call(tool: ToolCall, mcp: bool = False):
     extra = {"type": ToolCallType.MCP} if mcp else {}
     return DeepEvalToolCall(
         name=tool.name,
-        input_parameters=tool.arguments or None,
+        # DeepEval treats None as a wildcard and {} as explicitly no arguments.
+        input_parameters=tool.arguments,
         output=tool.output,
         **extra,
     )
@@ -408,14 +418,18 @@ def _deepeval_turns(
     return turns
 
 
-def _mcp_steps(turns, placeholder: bool):
-    """Split each assistant turn that called tools into a tool step and its
-    reply. With placeholder, a reply that called no tool gets a step saying
-    so, so the request is still scored (as a task done without MCP)."""
+def _mcp_steps(turns):
+    """Keep a step and a reply for both MCP metrics. Upstream skips a
+    two-turn interaction even when the missing tool call is the mistake."""
     from deepeval.test_case import Turn
 
     steps = []
     for turn in turns:
+        if turn.role == "user" and steps and steps[-1].role == "user":
+            # Upstream renders every turn after the first as an agent step,
+            # so a second user message would pass as the agent's reply.
+            steps[-1] = Turn(role="user", content=f"{steps[-1].content}\n{turn.content}")
+            continue
         if turn.role == "assistant" and turn.tools_called:
             steps.append(
                 Turn(
@@ -426,14 +440,14 @@ def _mcp_steps(turns, placeholder: bool):
             )
             steps.append(Turn(role="assistant", content=turn.content))
             continue
-        if (
-            placeholder
-            and turn.role == "assistant"
-            and steps
-            and steps[-1].role == "user"
-        ):
+        if turn.role == "assistant" and steps and steps[-1].role == "user":
             steps.append(
-                Turn(role="assistant", content="No MCP tools were called.")
+                # Upstream shows it as the agent's response: word it as a
+                # note from the hub, not something the agent said.
+                Turn(
+                    role="assistant",
+                    content="[EvalHub note: no MCP tool calls were recorded for this request]",
+                )
             )
         steps.append(turn)
     return steps
@@ -454,7 +468,7 @@ def _conversational_test_case(sample: ConversationSample, name: str):
     mcp = name in _MCP_CONVERSATION_METRICS
     turns = _deepeval_turns(sample, with_tools=mcp or name in _TURN_TOOL_METRICS, mcp=mcp)
     if mcp:
-        turns = _mcp_steps(turns, placeholder=name == "mcp_task_completion")
+        turns = _mcp_steps(turns)
     return ConversationalTestCase(
         turns=turns,
         chatbot_role=sample.chatbot_role,

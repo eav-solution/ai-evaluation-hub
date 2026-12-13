@@ -327,7 +327,13 @@ def missing_config(key: str, config: dict | None) -> str | None:
     options = config or {}
     if key in _REQUIRED_CONFIG:
         field, message = _REQUIRED_CONFIG[key]
-        return None if options.get(field) else message
+        value = options.get(field)
+        # Whitespace is no value, in a string or a list of strings.
+        if isinstance(value, str):
+            value = value.strip()
+        elif isinstance(value, list):
+            value = [item for item in value if not isinstance(item, str) or item.strip()]
+        return None if value else message
     if key == "deepeval.tool_permission" and not (
         options.get("allowed_tools") or options.get("denied_tools")
     ):

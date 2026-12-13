@@ -72,6 +72,39 @@ def test_ragas_context_relevance_maps_retrieval_fields(monkeypatch):
     assert result.passed is True
 
 
+def test_ragas_out_of_scale_rubric_answer_keeps_judge_usage(monkeypatch):
+    from app.evals import ragas
+    from app.evals.base import EvalRow, JudgeConfig, MetricScoringError
+    from app.evals.judges import UsageTracker
+
+    tracker = UsageTracker(provider="openai", model="model")
+
+    class Result:
+        value = 9
+        reason = "off scale"
+
+    class Metric:
+        llm = type("LLM", (), {"_evalhub_usage_tracker": tracker})()
+
+        def score(self, **kwargs):
+            tracker.input_tokens, tracker.output_tokens = 7, 3
+            tracker.observed = True
+            return Result()
+
+    monkeypatch.setattr(ragas, "_make_metric", lambda *args: Metric())
+    with pytest.raises(MetricScoringError, match="outside the 1-5 scale") as error:
+        ragas.score_metric(
+            "instance_rubrics",
+            EvalRow(
+                input="q",
+                actual_output="a",
+                rubrics={f"score{n}_description": "x" for n in range(1, 6)},
+            ),
+            JudgeConfig("openai", "model", "key"),
+        )
+    assert error.value.usage == {"input_tokens": 7, "output_tokens": 3}
+
+
 def test_deepeval_adapter_uses_metric_success(monkeypatch):
     from app.evals import deepeval
     from app.evals.base import EvalRow, JudgeConfig

@@ -1,4 +1,5 @@
 import os
+import re
 
 import pytest
 from cryptography.fernet import Fernet
@@ -13,10 +14,11 @@ os.environ["DATABASE_URL"] = os.environ.get(
 
 def require_test_database(url: str) -> None:
     """Every test drops all tables, so never point the suite at a real database."""
-    if "test" not in (make_url(url).database or ""):
+    # "test" as a whole underscore-separated word: evalhub_test, evalhub_test_g1.
+    if not re.search(r"(^|_)test(_|$)", make_url(url).database or ""):
         raise RuntimeError(
             f"Refusing to run tests against database {make_url(url).database!r}: "
-            'TEST_DATABASE_URL must name a database containing "test"'
+            'TEST_DATABASE_URL must name a database with "test" as a word, e.g. evalhub_test'
         )
 
 

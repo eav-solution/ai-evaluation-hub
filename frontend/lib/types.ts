@@ -63,6 +63,8 @@ export type Metric = {
   config_schema: Record<string, unknown>;
   default_config: Record<string, unknown>;
   recommended: boolean;
+  // Reads per-turn retrieval context or tool calls: a live run needs returned turns.
+  needs_returned_turns?: boolean;
   info: MetricInfo;
 };
 

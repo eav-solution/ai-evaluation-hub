@@ -506,6 +506,45 @@ def test_fetch_remote_image_pins_ip_and_preserves_hostname_semantics(monkeypatch
     assert b"host: origin.example" in b"".join(writes).lower()
 
 
+def test_fetch_remote_image_pins_idn_hosts_as_httpx_dials_them(monkeypatch):
+    # Python's idna codec maps straße to strasse; HTTPX dials xn--strae-oqa.
+    from app.assets import fetch_remote_image
+
+    resolved, tcp_hosts = [], []
+
+    def getaddrinfo(host, *args, **kwargs):
+        resolved.append(host)
+        return [(2, 1, 6, "", ("93.184.216.34", 443))]
+
+    def connect_tcp(
+        self, host, port, timeout=None, local_address=None, socket_options=None
+    ):
+        tcp_hosts.append(host)
+        return _FakeNetworkStream([], [])
+
+    monkeypatch.setattr("app.endpoints.socket.getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", connect_tcp)
+
+    data, _ = fetch_remote_image("https://straße.example/img.png")
+
+    assert data == b"\x89PNG"
+    assert resolved == ["xn--strae-oqa.example"]
+    assert tcp_hosts == ["93.184.216.34"]
+
+
+def test_pinned_image_backend_refuses_any_other_host(monkeypatch):
+    from app.assets import _PinnedSyncBackend
+
+    monkeypatch.setattr(
+        httpcore.SyncBackend,
+        "connect_tcp",
+        lambda self, host, port, **kw: pytest.fail(f"dialled {host}"),
+    )
+    backend = _PinnedSyncBackend("origin.example", "93.184.216.34", float("inf"))
+    with pytest.raises(httpcore.ConnectError, match="Unexpected destination"):
+        backend.connect_tcp("other.example", 443)
+
+
 def test_fetch_remote_image_disables_environment_proxies(monkeypatch):
     from app.assets import fetch_remote_image
 

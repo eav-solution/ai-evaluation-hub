@@ -67,38 +67,49 @@ def _both_ratings(metric):
 
 
 def _tool_call_inputs(row) -> dict:
+    from collections import Counter
+
     from ragas.messages import AIMessage, HumanMessage, ToolCall
+    from ragas.metrics.collections.tool_call_f1.util import make_hashable
 
     if not row.expected_tools:
         raise ValueError("Tool Call F1 needs at least one expected tool")
-    # An expected tool given by name only (arguments None) means "any
-    # arguments": borrow them from a call of that name so the exact-match
-    # comparison holds. Explicit arguments, {} included, must match exactly.
-    called_args = {}
-    for tool in row.tools_called:
-        called_args.setdefault(tool.name, tool.arguments)
+    # Match as multisets: each expected call takes at most one call. Exact
+    # expectations go first; a name-only one then takes any call left with
+    # that name (greedy is optimal: exact matches only shrink what is left).
+    left = Counter((t.name, make_hashable(t.arguments)) for t in row.tools_called)
+    matched = 0
+    wildcards = Counter()
+    for tool in row.expected_tools:
+        key = (tool.name, make_hashable(tool.arguments))
+        if tool.arguments is None:
+            wildcards[tool.name] += 1
+        elif left[key]:
+            left[key] -= 1
+            matched += 1
+    left_by_name = Counter()
+    for (name, _), count in left.items():
+        left_by_name[name] += count
+    matched += sum(min(count, left_by_name[name]) for name, count in wildcards.items())
+
+    # Ragas compares sets, which would collapse repeated calls: give each
+    # matched pair one shared id and every other call its own, so its set
+    # counts are these multiset counts.
+    def calls(unmatched: str, total: int):
+        return [
+            ToolCall(name="matched" if i < matched else unmatched, args={"id": i})
+            for i in range(total)
+        ]
+
     return {
         "user_input": [
             HumanMessage(content=row.input),
             AIMessage(
                 content=row.actual_output,
-                tool_calls=[
-                    ToolCall(name=tool.name, args=tool.arguments)
-                    for tool in row.tools_called
-                ],
+                tool_calls=calls("unexpected", len(row.tools_called)),
             ),
         ],
-        "reference_tool_calls": [
-            ToolCall(
-                name=tool.name,
-                args=(
-                    called_args.get(tool.name, {})
-                    if tool.arguments is None
-                    else tool.arguments
-                ),
-            )
-            for tool in row.expected_tools
-        ],
+        "reference_tool_calls": calls("missed", len(row.expected_tools)),
     }
 
 
@@ -199,16 +210,17 @@ def score_metric(
     metric = _make_metric(name, judge, config)
     try:
         result = metric.score(**inputs)
+        # Float roundoff (1.0000000000000002, 0.9999999999) must not fail a
+        # perfect result; real out-of-range values still fail the range check.
+        value = round(float(result.value), 9)
+        if name == "instance_rubrics":
+            value = _rubric_score(value)
     except Exception as exc:
+        # The judge was already paid for: a bad answer keeps its usage.
         raise MetricScoringError(
             str(exc), *usage_snapshot(getattr(metric, "llm", None))
         ) from exc
     threshold = (config or {}).get("threshold")
-    # Float roundoff (1.0000000000000002, 0.9999999999) must not fail a
-    # perfect result; real out-of-range values still fail the range check.
-    value = round(float(result.value), 9)
-    if name == "instance_rubrics":
-        value = _rubric_score(value)
     usage, estimated_cost = usage_snapshot(getattr(metric, "llm", None))
     if threshold is None:
         passed = None

@@ -19,6 +19,10 @@ The core loop: upload a dataset, map its columns, pick metrics, launch an evalua
 - **Public Benchmarks**: a curated catalog of provider-published scores, every entry linked to its first-party source.
 - **Private Benchmarks**: a catalog of benchmark results produced outside the hub and checked into this repository, shown to every signed-in user beside the published scores. It is not your run history.
 
+## API note
+
+`GET /api/workspaces/{workspace_id}/runs/{run_id}/results` is paginated. It returns `{results, total, limit, offset, score_buckets}` instead of a bare list, takes `limit` (1–500, default 100), `offset`, `failures_only`, and `sort` (a metric key), and leaves out each row's heavy `details`; fetch them from `.../results/{result_id}`. Scripts that need every row in one response should use the `results.json` or `results.csv` export.
+
 ## Run locally
 
 ### Prerequisites

@@ -528,6 +528,60 @@ describe("RunReport polling and paging", () => {
     expect(screen.queryByRole("button", {name: "Cancel"})).not.toBeInTheDocument();
   });
 
+  it("drops a stale page when its fetch fails and retries it", async () => {
+    vi.useFakeTimers();
+    let failNext = true;
+    mockedApi.mockImplementation((path: string) => {
+      if (path === "/api/metrics") return Promise.resolve([metric]) as never;
+      if (path.includes("/results?")) {
+        const offset = Number(new URLSearchParams(path.split("?")[1]).get("offset"));
+        if (offset === 100 && failNext) {
+          failNext = false;
+          return Promise.reject(new Error("Results unavailable")) as never;
+        }
+        return Promise.resolve({...resultPage([result(offset, `row ${offset}`, 0.9)], 250), offset}) as never;
+      }
+      return Promise.resolve(run) as never;
+    });
+    render(<RunReport workspaceId="workspace-1" runId="run-1" />);
+    await act(async () => {});
+    expect(screen.getByText("row 0")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", {name: "Next"}));
+    await act(async () => {});
+    expect(screen.getByText("Results unavailable")).toBeInTheDocument();
+    expect(screen.queryByText("row 0")).not.toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(screen.getByText("row 100")).toBeInTheDocument();
+  });
+
+  it("refreshes an open row drill-down when the run progresses", async () => {
+    vi.useFakeTimers();
+    const runs = [running, {...running, status: "completed", progress_done: 3} as Run];
+    const row = {...result(0, "first", 0.9), details: {provider: {request_id: "req-1"}}};
+    let cost = 0.0012;
+    mockedApi.mockImplementation((path: string) => {
+      if (path === "/api/metrics") return Promise.resolve([metric]) as never;
+      if (path.includes("/results?")) return Promise.resolve(resultPage([row])) as never;
+      if (path.endsWith(`/results/${row.id}`)) return Promise.resolve({...row, estimated_cost: cost}) as never;
+      return Promise.resolve(runs.shift() ?? runs[0]) as never;
+    });
+    render(<RunReport workspaceId="workspace-1" runId="run-1" />);
+    await act(async () => {});
+    fireEvent.click(screen.getByText("Result metadata"));
+    await act(async () => {});
+    expect(screen.getByText("$0.001200")).toBeInTheDocument();
+
+    cost = 0.0034; // scoring finished server-side
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(screen.getByText("$0.003400")).toBeInTheDocument();
+  });
+
   it("pages through rows and asks the server for failures only", async () => {
     const user = userEvent.setup();
     mockedApi.mockImplementation((path: string) => {
@@ -545,7 +599,7 @@ describe("RunReport polling and paging", () => {
 
     expect(await screen.findByText("Rows 1–100 of 250")).toBeInTheDocument();
     expect(screen.getByRole("button", {name: "Previous"})).toBeDisabled();
-    await user.click(screen.getByRole("button", {name: "Next"}));
+    fireEvent.click(screen.getByRole("button", {name: "Next"}));
     expect(await screen.findByText("row 100")).toBeInTheDocument();
     expect(screen.getByText("Rows 101–200 of 250")).toBeInTheDocument();
 

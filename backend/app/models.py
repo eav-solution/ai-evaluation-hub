@@ -280,6 +280,8 @@ class GenerationJob(Base):
     )
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     unit_errors: Mapped[list] = mapped_column(JSONB, default=list)
+    # Identity of the unit list a resumed attempt must match.
+    units_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     dataset_id: Mapped[str | None] = mapped_column(
         ForeignKey("datasets.id"), nullable=True
     )

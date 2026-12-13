@@ -125,6 +125,41 @@ def test_create_run_validates_and_enqueues(client, auth_headers, db, monkeypatch
     assert queued == [event.id]
 
 
+def test_create_run_returns_409_when_the_dataset_is_deleted_meanwhile(
+    client, auth_headers, db, monkeypatch
+):
+    from app.db import SessionLocal
+    from app.models import Dataset, OutboxEvent, Run
+    from app.routers import runs
+
+    workspace, dataset, connection = _ready_dataset(db)
+    monkeypatch.setattr("app.tasks.dispatch_outbox_event", lambda event_id: True)
+    build_snapshot = runs.build_definition_snapshot
+
+    def delete_dataset_then_build(**kwargs):
+        # Another request deletes the dataset after create_run has read it.
+        with SessionLocal() as other:
+            other.query(Dataset).filter_by(id=dataset.id).delete()
+            other.commit()
+        return build_snapshot(**kwargs)
+
+    monkeypatch.setattr(runs, "build_definition_snapshot", delete_dataset_then_build)
+    response = client.post(
+        f"/api/workspaces/{workspace.id}/runs",
+        json={
+            "dataset_id": dataset.id,
+            "name": "Raced",
+            "mode": "static",
+            "metrics": [{"key": "deepeval.bias", "threshold": 0.5}],
+            "judge": {"connection_id": connection.id, "model": "gpt-4.1-mini"},
+        },
+        headers=auth_headers,
+    )
+    assert response.status_code == 409
+    assert db.query(Run).count() == 0
+    assert db.query(OutboxEvent).filter_by(kind="evaluate_run").count() == 0
+
+
 def test_create_run_normalizes_nested_metric_config_and_snapshot(
     client, auth_headers, db, monkeypatch
 ):

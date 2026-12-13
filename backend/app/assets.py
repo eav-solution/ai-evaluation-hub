@@ -1,5 +1,3 @@
-import queue
-import threading
 import time
 import uuid
 
@@ -7,7 +5,12 @@ import httpcore
 import httpx
 
 from app import storage
-from app.endpoints import _validate_destination, validate_url
+from app.endpoints import (
+    _validate_destination,
+    request_host,
+    run_with_timeout,
+    validate_url,
+)
 from app.models import EvaluationAsset
 
 ALLOWED_IMAGE_MIME_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
@@ -75,7 +78,7 @@ class _DeadlineNetworkStream(httpcore.NetworkStream):
 
 class _PinnedSyncBackend(httpcore.SyncBackend):
     def __init__(self, hostname: str, ip_address: str, deadline: float):
-        self._hostname = hostname.encode("idna").decode("ascii").lower()
+        self._hostname = hostname.lower()
         self._ip_address = ip_address
         self._deadline = deadline
 
@@ -87,9 +90,10 @@ class _PinnedSyncBackend(httpcore.SyncBackend):
         local_address: str | None = None,
         socket_options=None,
     ) -> httpcore.NetworkStream:
-        connect_host = self._ip_address if host.lower() == self._hostname else host
+        if host.lower() != self._hostname:
+            raise httpcore.ConnectError("Unexpected destination for pinned connection")
         stream = super().connect_tcp(
-            connect_host,
+            self._ip_address,
             port,
             timeout=_bounded_timeout(timeout, self._deadline),
             local_address=local_address,
@@ -109,23 +113,15 @@ class _PinnedHTTPTransport(httpx.HTTPTransport):
 
 
 def _validate_before_deadline(parsed, deadline: float) -> tuple[str, ...]:
-    result = queue.Queue(maxsize=1)
-
-    def validate() -> None:
-        try:
-            addresses = _validate_destination(parsed, allow_private=False)
-            result.put((addresses, None))
-        except Exception as exc:
-            result.put((None, exc))
-
-    _remaining_seconds(deadline)
-    threading.Thread(target=validate, daemon=True).start()
     try:
-        addresses, error = result.get(timeout=_remaining_seconds(deadline))
-    except queue.Empty as exc:
+        addresses = run_with_timeout(
+            _remaining_seconds(deadline),
+            _validate_destination,
+            parsed,
+            allow_private=False,
+        )
+    except TimeoutError as exc:
         raise ValueError("Remote image fetch exceeded the 20-second deadline") from exc
-    if error is not None:
-        raise error
     _remaining_seconds(deadline)
     return addresses
 
@@ -149,7 +145,7 @@ def fetch_remote_image(url: str) -> tuple[bytes, str]:
             parsed, addresses = _validated_https_target(current, deadline)
             _remaining_seconds(deadline)
             transport = _PinnedHTTPTransport(
-                parsed.hostname,
+                request_host(current),
                 addresses[0],
                 deadline,
             )

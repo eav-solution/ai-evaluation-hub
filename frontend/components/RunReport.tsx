@@ -236,14 +236,17 @@ function resultDetailView(details: Record<string, unknown> | null) {
 }
 
 // Loads one row's heavy details (trace, conversation) when its drill-down opens.
-function ResultMetadata({path, workspaceId}: {path: string; workspaceId: string}) {
+// `version` changes as the run progresses, so an open drill-down picks up new scores.
+function ResultMetadata({path, version, workspaceId}: {path: string; version: string; workspaceId: string}) {
   const [detail, setDetail] = useState<RunResultDetail | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     let cancelled = false;
     api<RunResultDetail>(path)
       .then((next) => {
-        if (!cancelled) setDetail(next);
+        if (cancelled) return;
+        setDetail(next);
+        setError("");
       })
       .catch((reason) => {
         if (!cancelled) setError(reason instanceof Error ? reason.message : "Could not load details");
@@ -251,7 +254,7 @@ function ResultMetadata({path, workspaceId}: {path: string; workspaceId: string}
     return () => {
       cancelled = true;
     };
-  }, [path]);
+  }, [path, version]);
   if (error) return <p className="error">{error}</p>;
   if (!detail) return <p className="muted">Loading details…</p>;
   const detailView = resultDetailView(detail.details);
@@ -397,18 +400,28 @@ export function RunReport({
   useEffect(() => {
     if (!runVersion) return;
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
     const query = new URLSearchParams({limit: String(PAGE_SIZE), offset: String(offset)});
     if (failuresOnly) query.set("failures_only", "true");
     if (sortMetric) query.set("sort", sortMetric);
-    api<RunResultPage>(`${base}/results?${query}`)
-      .then((next) => {
-        if (!cancelled) setPage(next);
-      })
-      .catch((reason) => {
-        if (!cancelled) setError(reason instanceof Error ? reason.message : "Could not load results");
-      });
+    function load() {
+      api<RunResultPage>(`${base}/results?${query}`)
+        .then((next) => {
+          if (!cancelled) setPage(next);
+        })
+        .catch((reason) => {
+          if (cancelled) return;
+          // The old page no longer matches what was asked for: drop it and retry,
+          // since a finished run never changes runVersion again.
+          setPage(null);
+          setError(reason instanceof Error ? reason.message : "Could not load results");
+          timer = setTimeout(load, 5000);
+        });
+    }
+    load();
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [base, runVersion, offset, failuresOnly, sortMetric]);
 
@@ -624,7 +637,7 @@ export function RunReport({
                       )}
                       {hasMetadata && (
                         <LazyDetails className="result-metadata" summary="Result metadata">
-                          <ResultMetadata path={`${base}/results/${row.id}`} workspaceId={workspaceId} />
+                          <ResultMetadata path={`${base}/results/${row.id}`} version={runVersion} workspaceId={workspaceId} />
                         </LazyDetails>
                       )}
                     </td>

@@ -161,3 +161,19 @@ def test_new_metric_configs_validate():
             pattern.validate_config(bad)
     with pytest.raises(ValidationError):
         METRICS["ragas.factual_correctness"].validate_config({"mode": "bleu"})
+
+
+@pytest.mark.parametrize(
+    ("key", "config"),
+    [
+        ("deepeval.misuse", {"domain": "   "}),
+        ("deepeval.role_violation", {"role": " \t"}),
+    ],
+)
+def test_required_metric_config_rejects_whitespace(key, config):
+    from app.evals.base import missing_config
+    from app.evals.registry import METRICS
+
+    validated = METRICS[key].validate_config(config)
+    assert missing_config(key, validated)
+    assert missing_config(key, {**config, next(iter(config)): " set "}) is None

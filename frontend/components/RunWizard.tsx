@@ -140,6 +140,9 @@ export function RunWizard({
     .map((key) => metrics.find((metric) => metric.key === key))
     .filter((metric): metric is Metric => Boolean(metric));
   const selectedSampleKind = selectedMetrics[0]?.sample_kind;
+  const needsReturnedTurns = mode === "endpoint" && selectedMetrics.some(
+    (metric) => metric.needs_returned_turns,
+  );
   const selectedResources = new Set(selectedMetrics.flatMap((metric) => metric.resources));
   const needsJudge = selectedMetrics.length === 0 || selectedResources.has("judge");
   const needsEmbedding = selectedResources.has("embedding");
@@ -463,6 +466,10 @@ export function RunWizard({
                 type="search"
                 value={metricSearch}
                 onChange={(event) => setMetricSearch(event.target.value)}
+                // Enter filters as you type already; it must not launch the run.
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") event.preventDefault();
+                }}
               />
             </label>
             <div className="metric-family-filters" aria-label="Metric families">
@@ -615,9 +622,16 @@ export function RunWizard({
                   <input
                     value={turnsJsonpath}
                     onChange={(event) => setTurnsJsonpath(event.target.value)}
-                    placeholder="$.turns (optional)"
+                    required={needsReturnedTurns}
+                    placeholder={needsReturnedTurns ? "$.turns" : "$.turns (optional)"}
+                    aria-describedby={needsReturnedTurns ? "turns-mapping-hint" : undefined}
                   />
                 </label>
+                {needsReturnedTurns && (
+                  <small className="wide" id="turns-mapping-hint">
+                    Return the full conversation, with the retrieval_context and tools_called of every assistant turn.
+                  </small>
+                )}
                 <label className="wide">
                   MCP events JSONPath
                   <input
@@ -786,6 +800,7 @@ export function RunWizard({
             !selected.length ||
             !staticReady ||
             selectedHaveMissingRequirements ||
+            (needsReturnedTurns && !turnsJsonpath.trim()) ||
             selectedConfigInvalid ||
             (mode === "endpoint" && selectedSampleKind === "multimodal") ||
             (needsJudge && (!connectionId || !model)) ||

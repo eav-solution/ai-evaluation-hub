@@ -260,8 +260,14 @@ export function DatasetUpload({
   const uploadable = rows.filter(
     (row) => row.status === "staged" && !row.error && row.records !== null,
   );
+  // Uploading while another file is still counting would leave that file staged
+  // behind when the batch finishes, so wait for every count.
+  const counting = rows.some(
+    (row) => row.status === "staged" && !row.error && row.records === null,
+  );
   const canUpload =
     phase === "staging" &&
+    !counting &&
     uploadable.length > 0 &&
     uploadable.every((row) => row.name.trim() !== "");
 

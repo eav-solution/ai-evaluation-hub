@@ -46,4 +46,8 @@ def test_test_suite_refuses_non_test_database():
 
     with pytest.raises(RuntimeError, match="evalhub"):
         require_test_database("postgresql+psycopg://u:p@localhost:5432/evalhub")
-    require_test_database("postgresql+psycopg://u:p@localhost:5432/evalhub_test_g3")
+    for name in ("contest", "evalhub_testing", "latest_prod"):
+        with pytest.raises(RuntimeError):
+            require_test_database(f"postgresql+psycopg://u:p@localhost:5432/{name}")
+    for name in ("evalhub_test", "evalhub_test_g1", "evalhub_test_g4", "test_evalhub"):
+        require_test_database(f"postgresql+psycopg://u:p@localhost:5432/{name}")

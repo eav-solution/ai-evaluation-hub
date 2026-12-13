@@ -7,12 +7,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, ValidationError, model_validator
 from sqlalchemy import and_, func, literal, or_, text
 from sqlalchemy.dialects.postgresql import JSONPATH
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, defer
 
 from app.connections import DiscoveryError, discover_models
 from app.deps import get_db, get_workspace
 from app.endpoints import EndpointConfig
 from app.evals.base import MetricAdapter, ResourceRole, SampleKind, missing_config
+from app.evals.deepeval import RETURNED_TURN_METRICS
 from app.evals.registry import METRICS
 from app.evals.snapshots import build_definition_snapshot
 from app.models import (
@@ -265,10 +267,23 @@ def create_run(
                 status_code=422,
                 detail="Static runs need an actual_output column mapping",
             )
-    if body.mode == "endpoint" and body.endpoint_config is None:
-        raise HTTPException(
-            status_code=422, detail="Endpoint runs need endpoint_config"
-        )
+    if body.mode == "endpoint":
+        if body.endpoint_config is None:
+            raise HTTPException(
+                status_code=422, detail="Endpoint runs need endpoint_config"
+            )
+        per_turn = [
+            adapter.display_name
+            for adapter, _ in selected
+            if adapter.key in RETURNED_TURN_METRICS
+        ]
+        if per_turn and "turns" not in body.endpoint_config.resolved_response_mappings():
+            raise HTTPException(
+                status_code=422,
+                detail=f"{', '.join(per_turn)} read each assistant turn's "
+                "retrieval context or tool calls: live runs need a turns "
+                "response mapping that returns them.",
+            )
 
     needs_judge = "judge" in resource_roles
     if needs_judge and (
@@ -384,7 +399,14 @@ def create_run(
         progress_total=dataset.row_count,
     )
     db.add(row)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        # The dataset was deleted after it was read above.
+        db.rollback()
+        raise HTTPException(
+            status_code=409, detail="Dataset was deleted while the run was being created"
+        ) from exc
     event = OutboxEvent(
         kind="evaluate_run",
         dedupe_key=f"evaluation:{row.id}",
@@ -490,7 +512,9 @@ def list_results(
         score = RunResult.scores[(sort, "score")].as_float()
         score = score.desc() if direction == "higher_is_better" else score.asc()
         order.insert(0, score.nulls_last())
-    page = query.options(defer(RunResult.details)).order_by(*order).limit(limit).offset(offset)
+    page = query.options(
+        defer(RunResult.details), defer(RunResult.response_snapshot)
+    ).order_by(*order).limit(limit).offset(offset)
     buckets = [0] * 5
     for bucket, count in db.execute(
         _SCORE_BUCKETS, {"run_id": row.id, "workspace_id": ws.id}

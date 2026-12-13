@@ -1,19 +1,21 @@
 import ipaddress
-import json
+import queue
 import re
 import socket
+import threading
 import time
-import urllib.request
 from typing import Any, Literal
 from urllib.parse import ParseResult, urlparse
 
 import httpcore
 import httpx
+from httpx._utils import URLPattern, get_environment_proxies
 from jsonpath_ng.ext import parse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.config import settings
 from app.evals.base import EvalRow
+from app.evals.normalizers import text_value
 from app.evals.samples import (
     ConversationSample,
     conversation_actual_preview,
@@ -75,7 +77,7 @@ def render_template(template, row: EvalRow):
         if match.group(0) not in values:
             return match.group(0)
         value = values[match.group(0)]
-        return json.dumps(value) if isinstance(value, (dict, list)) else str(value or "")
+        return text_value(value) if isinstance(value, (dict, list)) else str(value or "")
 
     return _PLACEHOLDER.sub(replace, template)
 
@@ -84,8 +86,7 @@ def extract_answer(payload, expression: str) -> str:
     matches = parse(expression).find(payload)
     if not matches:
         raise ValueError("Response JSONPath matched no values")
-    value = matches[0].value
-    return value if isinstance(value, str) else json.dumps(value)
+    return text_value(matches[0].value)
 
 
 def _resolved_response_mappings(config: dict) -> dict[str, str]:
@@ -103,8 +104,7 @@ def extract_response_fields(payload, config: dict) -> dict[str, Any]:
         if not matches:
             raise ValueError(f"Response JSONPath for {field} matched no values")
         if field == "actual_output":
-            answer = matches[0].value
-            values[field] = answer if isinstance(answer, str) else json.dumps(answer)
+            values[field] = text_value(matches[0].value)
             continue
         if field in _STRUCTURED_RESPONSE_FIELDS:
             if len(matches) > 1:
@@ -138,7 +138,7 @@ def _validate_destination(
 ) -> tuple[str, ...]:
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     addresses = socket.getaddrinfo(
-        parsed.hostname,
+        request_host(parsed.geturl()),
         port,
         type=socket.SOCK_STREAM,
     )
@@ -156,8 +156,31 @@ def _validate_destination(
     return resolved_addresses
 
 
-def _pinned_host(hostname: str) -> str:
-    return hostname.encode("idna").decode("ascii").lower()
+def request_host(url: str) -> str:
+    """The ASCII host HTTPX dials (IDNA 2008). Check and pin this name: the
+    idna codec (IDNA 2003) maps e.g. straße.de to a different host."""
+    return httpx.URL(url).raw_host.decode("ascii")
+
+
+def run_with_timeout(seconds: float, fn, *args, **kwargs):
+    """Call `fn` and stop waiting after `seconds` (TimeoutError). DNS lookups
+    cannot be interrupted, so the call runs on in a daemon thread."""
+    result: queue.Queue = queue.Queue(maxsize=1)
+
+    def run() -> None:
+        try:
+            result.put((fn(*args, **kwargs), None))
+        except Exception as exc:
+            result.put((None, exc))
+
+    threading.Thread(target=run, daemon=True).start()
+    try:
+        value, error = result.get(timeout=seconds)
+    except queue.Empty:
+        raise TimeoutError(f"Gave up after {seconds:g} seconds") from None
+    if error is not None:
+        raise error
+    return value
 
 
 class PinnedSyncBackend(httpcore.SyncBackend):
@@ -166,13 +189,14 @@ class PinnedSyncBackend(httpcore.SyncBackend):
     header still use the hostname."""
 
     def __init__(self, hostname: str, ip_address: str):
-        self._hostname = _pinned_host(hostname)
+        self._hostname = hostname.lower()
         self._ip_address = ip_address
 
     def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
-        connect_host = self._ip_address if host.lower() == self._hostname else host
+        if host.lower() != self._hostname:
+            raise httpcore.ConnectError("Unexpected destination for pinned connection")
         return super().connect_tcp(
-            connect_host,
+            self._ip_address,
             port,
             timeout=timeout,
             local_address=local_address,
@@ -182,13 +206,14 @@ class PinnedSyncBackend(httpcore.SyncBackend):
 
 class PinnedAsyncBackend(httpcore.AnyIOBackend):
     def __init__(self, hostname: str, ip_address: str):
-        self._hostname = _pinned_host(hostname)
+        self._hostname = hostname.lower()
         self._ip_address = ip_address
 
     async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
-        connect_host = self._ip_address if host.lower() == self._hostname else host
+        if host.lower() != self._hostname:
+            raise httpcore.ConnectError("Unexpected destination for pinned connection")
         return await super().connect_tcp(
-            connect_host,
+            self._ip_address,
             port,
             timeout=timeout,
             local_address=local_address,
@@ -207,8 +232,15 @@ def pinned_transport(hostname: str, ip_address: str, *, async_: bool = False, ba
     return transport
 
 
-def _proxy_configured(scheme: str) -> bool:
-    return bool(urllib.request.getproxies().get(scheme))
+def _proxy_for_url(url: str) -> str | None:
+    # Use HTTPX's own mount rules, including host/port-specific NO_PROXY
+    # exclusions. A matching exclusion has a None target and wins by priority.
+    target = httpx.URL(url)
+    mounts = {URLPattern(key): value for key, value in get_environment_proxies().items()}
+    for pattern in sorted(mounts):
+        if pattern.matches(target):
+            return mounts[pattern]
+    return None
 
 
 def safe_transport(url: str, *, async_: bool = False):
@@ -220,9 +252,12 @@ def safe_transport(url: str, *, async_: bool = False):
         addresses = _validate_destination(parsed)
     except OSError as exc:
         raise ValueError(f"Could not resolve {parsed.hostname}") from exc
-    if _proxy_configured(parsed.scheme):
-        return None
-    return pinned_transport(parsed.hostname, addresses[0], async_=async_)
+    proxy = _proxy_for_url(url)
+    if proxy is not None:
+        # Make the route explicit so the client cannot fall back to unpinned DNS.
+        transport = httpx.AsyncHTTPTransport if async_ else httpx.HTTPTransport
+        return transport(proxy=proxy)
+    return pinned_transport(request_host(url), addresses[0], async_=async_)
 
 
 def _request(method: str, url: str, headers: dict[str, str], body) -> httpx.Response:
@@ -232,16 +267,20 @@ def _request(method: str, url: str, headers: dict[str, str], body) -> httpx.Resp
     server is cut off within about twice the deadline at worst. Parsing is
     bounded by the size cap."""
     deadline = time.monotonic() + settings.endpoint_timeout_seconds
+    timed_out = (
+        f"Endpoint did not respond within {settings.endpoint_timeout_seconds:g} seconds"
+    )
 
     def remaining() -> float:
         left = deadline - time.monotonic()
         if left <= 0:
-            raise httpx.TimeoutException(
-                f"Endpoint did not respond within {settings.endpoint_timeout_seconds:g} seconds"
-            )
+            raise httpx.TimeoutException(timed_out)
         return left
 
-    transport = safe_transport(url)
+    try:
+        transport = run_with_timeout(remaining(), safe_transport, url)
+    except TimeoutError as exc:
+        raise httpx.TimeoutException(timed_out) from exc
     with httpx.Client(transport=transport, follow_redirects=False) as client:
         with client.stream(
             method, url, headers=headers, json=body, timeout=remaining()

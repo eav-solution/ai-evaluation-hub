@@ -1,4 +1,6 @@
 import base64
+import dataclasses
+import hashlib
 import json
 import logging
 import threading
@@ -6,6 +8,9 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from statistics import fmean, median
+
+from sqlalchemy import update
+from sqlalchemy.orm import defer
 
 from app import generation, storage
 from app.assets import asset_storage_path, fetch_remote_image, store_image_asset
@@ -284,28 +289,28 @@ def _merge_usage(
     return merged
 
 
-def _claim_run(db, run_id: str) -> tuple[Run, int] | None:
-    now = datetime.now(timezone.utc)
-    claimed = (
-        db.query(Run)
-        .filter_by(id=run_id, status="pending")
-        .update(
-            {
-                Run.status: "running",
-                Run.error: None,
-                Run.attempt: Run.attempt + 1,
-                Run.heartbeat_at: now,
-                Run.finished_at: None,
-            },
-            synchronize_session=False,
+def _claim_work(db, model: type[Run] | type[GenerationJob], item_id: str):
+    # The attempt belongs to this UPDATE. Reading it after commit could pick
+    # up a replacement worker's lease if we were suspended in between.
+    item = db.scalar(
+        update(model)
+        .where(model.id == item_id, model.status == "pending")
+        .values(
+            status="running",
+            error=None,
+            attempt=model.attempt + 1,
+            heartbeat_at=datetime.now(timezone.utc),
+            finished_at=None,
         )
+        .returning(model)
+        .execution_options(populate_existing=True, synchronize_session=False)
     )
-    if claimed != 1:
+    if item is None:
         db.rollback()
         return None
+    attempt = item.attempt
     db.commit()
-    run = db.get(Run, run_id)
-    return run, run.attempt
+    return item, attempt
 
 
 def _finish_run(db, run_id: str, attempt: int, values: dict) -> bool:
@@ -346,11 +351,16 @@ def _commit_if_owner(db, run_id: str, attempt: int) -> bool:
 
 
 @contextmanager
-def _heartbeat_while_scoring(run_id: str, attempt: int, interval: float):
-    """Keep the lease alive during one long metric call.
+def _heartbeat_while_scoring(
+    run_id: str,
+    attempt: int,
+    interval: float,
+    model: type[Run] | type[GenerationJob] = Run,
+):
+    """Keep the lease alive during one long metric or provider call.
 
-    Only touches the run while this attempt owns it, so it never revives a
-    cancelled or recovered run."""
+    Only touches the row while this attempt owns it, so it never revives a
+    cancelled or recovered run or job."""
     stop = threading.Event()
 
     def beat() -> None:
@@ -358,10 +368,10 @@ def _heartbeat_while_scoring(run_id: str, attempt: int, interval: float):
         try:
             while not stop.wait(interval):
                 updated = (
-                    db.query(Run)
+                    db.query(model)
                     .filter_by(id=run_id, status="running", attempt=attempt)
                     .update(
-                        {Run.heartbeat_at: datetime.now(timezone.utc)},
+                        {model.heartbeat_at: datetime.now(timezone.utc)},
                         synchronize_session=False,
                     )
                 )
@@ -465,6 +475,7 @@ def _hydrate_image_blocks(
     db,
     workspace_id: str,
     run_id: str,
+    attempt: int,
     sample: EvaluationSample,
     url_cache: dict[str, str],
 ) -> None:
@@ -497,7 +508,8 @@ def _hydrate_image_blocks(
                     )
                     snapshot_path = asset_storage_path(workspace_id, asset.id)
                     try:
-                        db.commit()
+                        if not _commit_if_owner(db, run_id, attempt):
+                            raise RuntimeError("Run is no longer owned by this worker")
                     except Exception:
                         db.rollback()
                         try:
@@ -688,7 +700,7 @@ def _stored_sample(result: RunResult, sample_kind: SampleKind) -> EvaluationSamp
 @celery_app.task(name="app.tasks.evaluate_run")
 def evaluate_run(run_id: str) -> None:
     db = SessionLocal()
-    claimed = _claim_run(db, run_id)
+    claimed = _claim_work(db, Run, run_id)
     if claimed is None:
         db.close()
         return
@@ -702,7 +714,10 @@ def evaluate_run(run_id: str) -> None:
         metric_keys = [config["key"] for config in metric_configs]
         stored_results = {
             result.row_index: result
-            for result in db.query(RunResult).filter_by(run_id=run.id).all()
+            for result in db.query(RunResult)
+            .options(defer(RunResult.response_snapshot))
+            .filter_by(run_id=run.id)
+            .all()
         }
         libraries_changed = _libraries_changed(run, stored_results)
         progress_done = sum(
@@ -738,6 +753,10 @@ def evaluate_run(run_id: str) -> None:
                                     schema_map,
                                     source_ref={"row_index": index},
                                 )
+                                if request_row.turns[-1].role == "assistant":
+                                    # The live answer replaces this reply; the
+                                    # endpoint must not be sent the old one.
+                                    request_row.turns = request_row.turns[:-1]
                             else:
                                 request_row = normalize_sample(
                                     "single_turn",
@@ -850,6 +869,7 @@ def evaluate_run(run_id: str) -> None:
                                 db,
                                 run.workspace_id,
                                 run.id,
+                                attempt,
                                 row,
                                 url_cache,
                             )
@@ -891,18 +911,30 @@ def evaluate_run(run_id: str) -> None:
                 ):
                     # Only rows with metrics left to score need their sample;
                     # a finished row must not fail on a later storage outage.
-                    row = _stored_sample(result, sample_kind)
                     try:
+                        row = _stored_sample(result, sample_kind)
                         _hydrate_image_blocks(
                             db,
                             run.workspace_id,
                             run.id,
+                            attempt,
                             row,
                             url_cache,
                         )
                     except Exception as exc:
                         row = None
-                        result.error = str(exc)
+                        # Committed scores stay; only unscored metrics fail.
+                        unscored = {
+                            "score": None,
+                            "reason": None,
+                            "passed": None,
+                            "error": str(exc),
+                            "in_progress": False,
+                        }
+                        result.scores = {
+                            **{key: unscored for key in metric_keys},
+                            **(result.scores or {}),
+                        }
                         if not _commit_if_owner(db, run.id, attempt):
                             return
 
@@ -978,7 +1010,12 @@ def evaluate_run(run_id: str) -> None:
         if not _lock_if_owner(db, run.id, attempt):
             return
         db.query(RunSummary).filter_by(run_id=run.id).delete()
-        results = db.query(RunResult).filter_by(run_id=run.id).all()
+        results = (
+            db.query(RunResult)
+            .options(defer(RunResult.response_snapshot))
+            .filter_by(run_id=run.id)
+            .all()
+        )
         _summarize(db, run, results, metric_configs)
         failed_rows = sum(result.error is not None for result in results)
         status = "failed" if failed_rows == len(results) else "completed"
@@ -1014,22 +1051,23 @@ def _requeue_lost_pending(db, model, cutoff, prefix: str, kind: str, payload_key
     """Outbox events for pending work whose broker message was lost.
 
     Published events are deleted, so a pending row older than the lease with
-    no event left has nothing that will ever start it. A duplicate message is
-    harmless: the worker claims only status == "pending"."""
-    # ponytail: re-sends every lease while a backlog keeps rows pending; add a
-    # dispatched_at column if the extra no-op messages ever matter.
+    no event left has nothing that will ever start it. A pending row's
+    heartbeat_at records its last dispatch, so a long queue is re-sent once
+    per lease, not on every recovery tick. A duplicate message is harmless:
+    the worker claims only status == "pending"."""
     event_ids: list[str] = []
+    not_recently_sent = model.heartbeat_at.is_(None) | (model.heartbeat_at < cutoff)
     candidate_ids = [
         row[0]
         for row in db.query(model.id)
-        .filter(model.status == "pending", model.created_at < cutoff)
+        .filter(model.status == "pending", model.created_at < cutoff, not_recently_sent)
         .all()
     ]
     for item_id in candidate_ids:
         dedupe_key = f"{prefix}:{item_id}"
         item = (
             db.query(model)
-            .filter_by(id=item_id, status="pending")
+            .filter(model.id == item_id, model.status == "pending", not_recently_sent)
             .with_for_update(skip_locked=True)
             .one_or_none()
         )
@@ -1040,6 +1078,7 @@ def _requeue_lost_pending(db, model, cutoff, prefix: str, kind: str, payload_key
         ):
             db.rollback()
             continue
+        item.heartbeat_at = datetime.now(timezone.utc)
         event = OutboxEvent(
             kind=kind, dedupe_key=dedupe_key, payload={payload_key: item_id}
         )
@@ -1088,7 +1127,7 @@ def recover_stale_evaluation_runs() -> None:
                 db.rollback()
                 continue
             run.status = "pending"
-            run.heartbeat_at = None
+            run.heartbeat_at = datetime.now(timezone.utc)  # dispatched now
             if event is None:
                 event = OutboxEvent(
                     kind="evaluate_run",
@@ -1113,27 +1152,10 @@ def generate_dataset(job_id: str) -> None:
     db = SessionLocal()
     attempt: int | None = None
     try:
-        now = datetime.now(timezone.utc)
-        claimed = (
-            db.query(GenerationJob)
-            .filter_by(id=job_id, status="pending")
-            .update(
-                {
-                    GenerationJob.status: "running",
-                    GenerationJob.error: None,
-                    GenerationJob.attempt: GenerationJob.attempt + 1,
-                    GenerationJob.heartbeat_at: now,
-                    GenerationJob.finished_at: None,
-                },
-                synchronize_session=False,
-            )
-        )
-        if claimed != 1:
-            db.rollback()
+        claimed = _claim_work(db, GenerationJob, job_id)
+        if claimed is None:
             return
-        db.commit()
-        job = db.get(GenerationJob, job_id)
-        attempt = job.attempt
+        job, attempt = claimed
 
         runtime = resolve_connection(db, job.workspace_id, job.generator_config)
         config = generation.GeneratorConfig(
@@ -1183,10 +1205,18 @@ def generate_dataset(job_id: str) -> None:
         # checkpoint: a recovered attempt resumes after it, paying for no
         # finished unit twice and keeping the records it already made.
         resume_from = job.progress_done
-        if resume_from and job.progress_total != len(units):
+        fingerprint = hashlib.sha256(
+            json.dumps([dataclasses.astuple(unit) for unit in units]).encode()
+        ).hexdigest()
+        # Jobs started before fingerprints existed only have the unit count.
+        if resume_from and (
+            job.progress_total != len(units)
+            or job.units_fingerprint not in {None, fingerprint}
+        ):
             raise ValueError(
                 "Generation units changed since the job started; start a new job"
             )
+        job.units_fingerprint = fingerprint
         job.progress_total = len(units)
         job.heartbeat_at = datetime.now(timezone.utc)
         db.commit()
@@ -1208,9 +1238,15 @@ def generate_dataset(job_id: str) -> None:
             items = None
             unit_error = None
             try:
-                items = generation.generate_qa(
-                    unit.text, unit.quota, config, options.get("language")
-                )
+                with _heartbeat_while_scoring(
+                    job_id,
+                    attempt,
+                    settings.generation_lease_seconds / 3,
+                    model=GenerationJob,
+                ):
+                    items = generation.generate_qa(
+                        unit.text, unit.quota, config, options.get("language")
+                    )
             except Exception as exc:
                 unit_error = str(exc)
             job = (
@@ -1340,7 +1376,7 @@ def recover_stale_generation_jobs() -> None:
                 db.rollback()
                 continue
             job.status = "pending"
-            job.heartbeat_at = None
+            job.heartbeat_at = datetime.now(timezone.utc)  # dispatched now
             if event is None:
                 event = OutboxEvent(
                     kind="generate_dataset",

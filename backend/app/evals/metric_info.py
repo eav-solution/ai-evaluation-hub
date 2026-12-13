@@ -1204,8 +1204,8 @@ METRIC_INFO: dict[str, MetricInfo] = {
         "meaning": "Compares the tools the agent called with the expected tools and reports F1. A call counts only when its name and arguments match an expected call exactly. No judge model is used.",
         "score_direction": "higher_is_better",
         "calculation_steps": [
-            "Collect called tools and expected tools as name-plus-arguments pairs.",
-            "Count calls that appear in both sets, calls that were not expected, and expected calls that were missed.",
+            "Pair each expected call with at most one call of the same name and arguments; an expected tool given by name only takes any remaining call of that name.",
+            "Count matched pairs, calls that were not expected, and expected calls that were missed. Repeated calls count each time.",
             "Compute precision and recall from those counts and combine them as F1.",
         ],
         "formula": "F1 = 2 x precision x recall / (precision + recall), over exact name-and-argument matches",
@@ -1224,7 +1224,7 @@ METRIC_INFO: dict[str, MetricInfo] = {
             ),
         ],
         "improvement_tips": _tips(
-            ("Dataset", "Give expected tools their full arguments to check them; an expected tool listed by name only matches any call of that name. Repeated calls to the same tool count once."),
+            ("Dataset", "Give expected tools their full arguments to check them; an expected tool listed by name only matches one call of that name. List a tool twice to expect two calls; an extra repeated call lowers precision."),
             ("Agent", "Remove redundant tool calls; unexpected calls lower precision."),
         ),
         "required_data": ["tools_called", "expected_tools"],

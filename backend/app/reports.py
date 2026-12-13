@@ -6,6 +6,7 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from app.datasets import FORMULA_PREFIXES
 from app.models import Run, RunResult, RunSummary
 
 _environment = Environment(
@@ -216,7 +217,7 @@ def _result_payload(item: RunResult) -> dict:
 def csv_safe(value):
     """Prefix text a spreadsheet would run as a formula (OWASP CSV injection).
     Numbers, booleans and None pass through unchanged."""
-    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
+    if isinstance(value, str) and value.startswith(FORMULA_PREFIXES):
         return "'" + value
     return value
 

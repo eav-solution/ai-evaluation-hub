@@ -131,6 +131,8 @@ The evaluation wizard uses four steps: dataset, metrics, answer source, and judg
 
 **Live endpoint.** Choose this when EvalHub should call your application for each input. Provide the endpoint URL, HTTP method, optional headers, a JSON request template, and the JSON path that identifies the answer in the response (for example, `$.answer`). Test with a non-sensitive endpoint and data first. Do not place passwords, private tokens, or customer data in headers or the request template.
 
+For live conversations, map the starting `turns` in your dataset. A final assistant reply in the dataset is not sent to the endpoint, because the live answer replaces it. With only an answer in the response, EvalHub replaces that final reply or appends a reply after a user or tool message. Metrics that read each assistant turn's retrieval or tool calls (the four Turn RAG metrics, Goal Accuracy, Conversation Tool Correctness, MCP Task Completion and Multi-turn MCP Use) need **Turns JSONPath** (for example, `$.turns`) set to the full returned conversation, so they score what your system did rather than the dataset's history. Each assistant turn must include its own `retrieval_context` or `tools_called`.
+
 **Judge and launch.** Choose the provider connection and model that will judge the answers, name the run, then launch it. The run uses the selected provider, so its requests can incur provider charges.
 
 ### Model Benchmarks: browse public evidence
