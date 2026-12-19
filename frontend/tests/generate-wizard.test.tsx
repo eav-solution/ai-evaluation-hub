@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GenerateWizard } from "@/components/GenerateWizard";
@@ -482,7 +483,7 @@ describe("GenerateWizard", () => {
     expect(screen.getByText("Unit 7: Rate limited")).toBeInTheDocument();
     expect(screen.getByLabelText("Question 1")).toBeInTheDocument();
     expect(screen.getByLabelText("Answer 1")).toBeInTheDocument();
-    expect(screen.getByLabelText("Contexts 1")).toBeInTheDocument();
+    expect(screen.getByLabelText("Context 1 of record 1")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Download CSV" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Delete record 1" })).toBeInTheDocument();
   });
@@ -574,9 +575,40 @@ describe("GenerateWizard", () => {
 
     render(<GenerateWizard workspaceId="ws-1" />);
     expect(await screen.findByLabelText("Upload documents")).toHaveAttribute("type", "file");
-    const checkbox = screen.getByRole("checkbox", { name: /guide\.md/ });
+    // The document list arrives after the upload input renders.
+    const checkbox = await screen.findByRole("checkbox", { name: /guide\.md/ });
     expect(checkbox.closest("label")?.querySelector("button")).toBeNull();
     expect(screen.getByRole("button", { name: "Delete guide.md" })).toBeInTheDocument();
+  });
+
+  it("uploads documents one per request and reports each failed file", async () => {
+    const posted: string[][] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const path = String(input);
+        if (path.endsWith("/documents") && init?.method === "POST") {
+          const names = (init.body as FormData).getAll("files").map((file) => (file as File).name);
+          posted.push(names);
+          if (names[0] === "big.pdf") return jsonResponse({ detail: "Request too large" }, 413);
+          return jsonResponse([{ ...documentFile, id: "doc-2", filename: names[0] }], 201);
+        }
+        if (path.endsWith("/documents")) return jsonResponse([]);
+        if (path.endsWith("/provider-connections")) return jsonResponse([]);
+        if (path.endsWith("/generation-jobs")) return jsonResponse([]);
+        throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${path}`);
+      }),
+    );
+    const user = userEvent.setup();
+    render(<GenerateWizard workspaceId="ws-1" />);
+    await user.upload(await screen.findByLabelText("Upload documents"), [
+      new File(["x"], "big.pdf", { type: "application/pdf" }),
+      new File(["y"], "notes.md", { type: "text/markdown" }),
+    ]);
+
+    expect(await screen.findByText("big.pdf: Request too large")).toBeInTheDocument();
+    expect(posted).toEqual([["big.pdf"], ["notes.md"]]);
+    expect(screen.getByRole("checkbox", { name: /notes\.md/ })).toBeChecked();
   });
 
   it("keeps a failed edit blocking download after another edit succeeds", async () => {
@@ -660,6 +692,49 @@ describe("GenerateWizard", () => {
     });
   });
 
+  it("keeps each field from its own response when edits resolve out of order", async () => {
+    const requests: { body: Record<string, unknown>; resolve: (response: Response) => void }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const path = String(input);
+        if (path.endsWith("/documents")) return jsonResponse([]);
+        if (path.endsWith("/provider-connections")) return jsonResponse([]);
+        if (path.endsWith("/generation-jobs")) return jsonResponse([completedJob]);
+        if (path.includes("/records?") && !init?.method) {
+          return jsonResponse({ records: [generatedRecord], page: 1, page_size: 50, total: 1 });
+        }
+        if (init?.method === "PATCH") {
+          return new Promise<Response>((resolve) => {
+            requests.push({ body: JSON.parse(String(init.body)), resolve });
+          });
+        }
+        throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${path}`);
+      }),
+    );
+    const user = userEvent.setup();
+    render(<GenerateWizard workspaceId="ws-1" />);
+    await user.click(await screen.findByRole("button", { name: "Review" }));
+    const answer = await screen.findByLabelText("Answer 1");
+    await user.clear(answer);
+    await user.type(answer, "Edited answer");
+    await user.click(screen.getByRole("button", { name: "Delete record 1" }));
+    expect(requests.map((request) => request.body)).toEqual([
+      { answer: "Edited answer" },
+      { deleted: true },
+    ]);
+
+    // The server applied the answer first, so its response predates the delete
+    // but arrives last.
+    await act(async () => {
+      requests[1].resolve(jsonResponse({ ...generatedRecord, answer: "Edited answer", deleted: true }));
+    });
+    await act(async () => {
+      requests[0].resolve(jsonResponse({ ...generatedRecord, answer: "Edited answer" }));
+    });
+    expect(screen.getByRole("button", { name: "Restore record 1" })).toBeInTheDocument();
+  });
+
   it("queues a server-value revert behind an in-flight edit", async () => {
     const requests: { body: Record<string, unknown>; resolve: (response: Response) => void }[] = [];
     vi.stubGlobal(
@@ -735,16 +810,63 @@ describe("GenerateWizard", () => {
     expect(screen.queryByText("Edit failed")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Download CSV" })).toBeEnabled();
 
-    const contexts = screen.getByLabelText("Contexts 1");
+    const contexts = screen.getByLabelText("Context 1 of record 1");
     fireEvent.change(contexts, { target: { value: "Bad context edit" } });
     fireEvent.blur(contexts);
     expect(await screen.findByText("Edit failed")).toBeInTheDocument();
-    fireEvent.change(contexts, { target: { value: generatedRecord.contexts.join("\n") } });
+    fireEvent.change(contexts, { target: { value: generatedRecord.contexts[0] } });
     fireEvent.blur(contexts);
 
     expect(screen.queryByText("Edit failed")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Download CSV" })).toBeEnabled();
     expect(patchCalls).toBe(2);
+  });
+
+  it("keeps a multi-paragraph context whole and restores blank edits visibly", async () => {
+    const user = userEvent.setup();
+    const record = { ...generatedRecord, contexts: ["A\n\nB", "C"] };
+    const patches: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const path = String(input);
+        if (path.endsWith("/documents")) return jsonResponse([]);
+        if (path.endsWith("/provider-connections")) return jsonResponse([]);
+        if (path.endsWith("/generation-jobs")) return jsonResponse([completedJob]);
+        if (path.includes("/records?") && !init?.method) {
+          return jsonResponse({ records: [record], page: 1, page_size: 50, total: 1 });
+        }
+        if (init?.method === "PATCH") {
+          const body = JSON.parse(String(init.body));
+          patches.push(body);
+          return jsonResponse({ ...record, ...body });
+        }
+        throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${path}`);
+      }),
+    );
+
+    render(<GenerateWizard workspaceId="ws-1" />);
+    await user.click(await screen.findByRole("button", { name: "Review" }));
+    const first = await screen.findByLabelText("Context 1 of record 1");
+    const second = screen.getByLabelText("Context 2 of record 1");
+    expect(first).toHaveValue("A\n\nB");
+
+    // Tabbing through unchanged contexts saves nothing.
+    await user.click(first);
+    await user.tab();
+    await user.tab();
+    expect(patches).toEqual([]);
+
+    // A blank context is restored with a message, not silently dropped.
+    await user.clear(second);
+    await user.tab();
+    expect(second).toHaveValue("C");
+    expect(screen.getByText("A context cannot be blank; the saved text was restored.")).toBeInTheDocument();
+    expect(patches).toEqual([]);
+
+    await user.type(second, " more");
+    await user.tab();
+    await waitFor(() => expect(patches).toEqual([{ contexts: ["A\n\nB", "C more"] }]));
   });
 
   it("shows a searchable model selector for a custom connection", async () => {

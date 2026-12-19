@@ -230,6 +230,45 @@ def test_delete_upload_rejects_dataset_payload_reference(
     assert response.status_code == 409
 
 
+@pytest.mark.parametrize("referenced", [True, False])
+def test_delete_upload_parses_dataset_references(
+    client, workspace, auth_headers, db, monkeypatch, referenced
+):
+    import csv
+    import io
+
+    from app.models import Dataset
+
+    stored = {}
+    asset_id = _upload_image(client, workspace, auth_headers, stored, monkeypatch)
+    dataset = Dataset(
+        workspace_id=workspace.id,
+        name="Image rows",
+        format="csv",
+        row_count=1,
+        storage_path=f"datasets/{workspace.id}/images.csv",
+        schema_map={},
+    )
+    db.add(dataset)
+    db.commit()
+    if referenced:
+        # Every character escaped: the raw bytes never contain the id.
+        escaped = "".join(f"\\u{ord(char):04x}" for char in asset_id)
+        cell = '[{"type": "image", "asset_id": "' + escaped + '"}]'
+    else:
+        cell = f"Asset {asset_id} was mentioned in passing"
+    buffer = io.StringIO()
+    csv.writer(buffer).writerows([["answer"], [cell]])
+    stored[dataset.storage_path] = buffer.getvalue().encode()
+
+    response = client.delete(
+        f"/api/workspaces/{workspace.id}/assets/{asset_id}",
+        headers=auth_headers,
+    )
+
+    assert response.status_code == (409 if referenced else 204)
+
+
 def test_delete_upload_rejects_artifact_payload_reference(
     client, workspace, auth_headers, db, monkeypatch
 ):
@@ -465,6 +504,45 @@ def test_fetch_remote_image_pins_ip_and_preserves_hostname_semantics(monkeypatch
     assert tcp_hosts == ["93.184.216.34"]
     assert tls_hostnames == ["origin.example"]
     assert b"host: origin.example" in b"".join(writes).lower()
+
+
+def test_fetch_remote_image_pins_idn_hosts_as_httpx_dials_them(monkeypatch):
+    # Python's idna codec maps straße to strasse; HTTPX dials xn--strae-oqa.
+    from app.assets import fetch_remote_image
+
+    resolved, tcp_hosts = [], []
+
+    def getaddrinfo(host, *args, **kwargs):
+        resolved.append(host)
+        return [(2, 1, 6, "", ("93.184.216.34", 443))]
+
+    def connect_tcp(
+        self, host, port, timeout=None, local_address=None, socket_options=None
+    ):
+        tcp_hosts.append(host)
+        return _FakeNetworkStream([], [])
+
+    monkeypatch.setattr("app.endpoints.socket.getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", connect_tcp)
+
+    data, _ = fetch_remote_image("https://straße.example/img.png")
+
+    assert data == b"\x89PNG"
+    assert resolved == ["xn--strae-oqa.example"]
+    assert tcp_hosts == ["93.184.216.34"]
+
+
+def test_pinned_image_backend_refuses_any_other_host(monkeypatch):
+    from app.assets import _PinnedSyncBackend
+
+    monkeypatch.setattr(
+        httpcore.SyncBackend,
+        "connect_tcp",
+        lambda self, host, port, **kw: pytest.fail(f"dialled {host}"),
+    )
+    backend = _PinnedSyncBackend("origin.example", "93.184.216.34", float("inf"))
+    with pytest.raises(httpcore.ConnectError, match="Unexpected destination"):
+        backend.connect_tcp("other.example", 443)
 
 
 def test_fetch_remote_image_disables_environment_proxies(monkeypatch):

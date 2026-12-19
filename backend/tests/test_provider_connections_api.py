@@ -146,7 +146,7 @@ def test_patch_key_mutation_contract(client, auth_headers, fake_discovery):
     # replace key
     replaced = client.patch(
         f"/api/workspaces/{ws}/provider-connections/{cid}",
-        json={"api_key": "sk-new-5555"},
+        json={"api_key": "sk-new-key-5555"},
         headers=auth_headers,
     )
     assert replaced.status_code == 200
@@ -203,6 +203,125 @@ def test_patch_custom_base_url_rediscovers(client, auth_headers, fake_discovery)
     assert fake_discovery[-1]["base_url"] == "http://new/v1"
 
 
+def test_patch_base_url_never_carries_the_stored_key(client, auth_headers, fake_discovery):
+    ws = _ws(client, auth_headers)
+    conn = client.post(
+        f"/api/workspaces/{ws}/provider-connections",
+        json={
+            "connection_type": "openai_compatible",
+            "name": "C",
+            "base_url": "http://old/v1",
+            "api_key": "sk-old-secret",
+        },
+        headers=auth_headers,
+    ).json()
+    fake_discovery.clear()
+    url = f"/api/workspaces/{ws}/provider-connections/{conn['id']}"
+
+    refused = client.patch(url, json={"base_url": "http://new/v1"}, headers=auth_headers)
+    assert refused.status_code == 422
+    assert fake_discovery == []
+
+    replaced = client.patch(
+        url, json={"base_url": "http://new/v1", "api_key": "sk-new"}, headers=auth_headers
+    )
+    assert replaced.status_code == 200
+    assert fake_discovery[-1] == {"base_url": "http://new/v1", "api_key": "sk-new"}
+    cleared = client.patch(
+        url, json={"base_url": "http://other/v1", "clear_api_key": True}, headers=auth_headers
+    )
+    assert cleared.status_code == 200
+    assert fake_discovery[-1] == {"base_url": "http://other/v1", "api_key": None}
+
+
+def test_key_rotation_cannot_overwrite_a_concurrent_destination_change(
+    client, auth_headers, fake_discovery, db, monkeypatch
+):
+    from app.models import ProviderConnection
+    from app.routers import provider_connections
+
+    base = f"/api/workspaces/{_ws(client, auth_headers)}/provider-connections"
+    old, new = "https://old.example/v1", "https://new.example/v1"
+    connection = client.post(
+        base,
+        json={"connection_type": "openai_compatible", "name": "C",
+              "base_url": old, "api_key": "old-key"},
+        headers=auth_headers,
+    ).json()
+    url = f"{base}/{connection['id']}"
+
+    # Another request commits between the first request's read and write.
+    def discover(base_url, key):
+        if base_url == old:
+            assert key == "rotated-for-old"
+            changed = client.patch(
+                url, json={"base_url": new, "clear_api_key": True}, headers=auth_headers
+            )
+            assert changed.status_code == 200
+        return ["chat"]
+
+    monkeypatch.setattr(provider_connections, "discover_models", discover)
+    rotated = client.patch(url, json={"api_key": "rotated-for-old"}, headers=auth_headers)
+    assert rotated.status_code == 409
+    saved = db.get(ProviderConnection, connection["id"])
+    assert (saved.base_url, saved.encrypted_key) == (new, None)
+
+
+def _custom_connection(client, auth_headers, base_url):
+    base = f"/api/workspaces/{_ws(client, auth_headers)}/provider-connections"
+    connection = client.post(
+        base,
+        json={"connection_type": "openai_compatible", "name": "C",
+              "base_url": base_url, "api_key": "old-key"},
+        headers=auth_headers,
+    ).json()
+    return f"{base}/{connection['id']}", connection["id"]
+
+
+def test_destination_change_loses_to_a_concurrent_key_change(
+    client, auth_headers, fake_discovery, db, monkeypatch
+):
+    from app.models import ProviderConnection
+    from app.routers import provider_connections
+    from app.security import decrypt_secret
+
+    old, new = "https://old.example/v1", "https://new.example/v1"
+    url, connection_id = _custom_connection(client, auth_headers, old)
+
+    def discover(base_url, key):
+        if base_url == new:
+            rotated = client.patch(url, json={"api_key": "rotated"}, headers=auth_headers)
+            assert rotated.status_code == 200
+        return ["chat"]
+
+    monkeypatch.setattr(provider_connections, "discover_models", discover)
+    moved = client.patch(
+        url, json={"base_url": new, "api_key": "new-key"}, headers=auth_headers
+    )
+    assert moved.status_code == 409
+    saved = db.get(ProviderConnection, connection_id)
+    assert saved.base_url == old
+    assert decrypt_secret(saved.encrypted_key) == "rotated"
+
+
+def test_update_returns_409_when_the_connection_is_deleted_meanwhile(
+    client, auth_headers, fake_discovery, db, monkeypatch
+):
+    from app.models import ProviderConnection
+    from app.routers import provider_connections
+
+    url, connection_id = _custom_connection(client, auth_headers, "https://old.example/v1")
+
+    def discover(base_url, key):
+        assert client.delete(url, headers=auth_headers).status_code == 204
+        return ["chat"]
+
+    monkeypatch.setattr(provider_connections, "discover_models", discover)
+    response = client.patch(url, json={"api_key": "rotated"}, headers=auth_headers)
+    assert response.status_code == 409
+    assert db.get(ProviderConnection, connection_id) is None
+
+
 def test_models_endpoint(client, auth_headers, fake_discovery):
     ws = _ws(client, auth_headers)
     conn = client.post(
@@ -254,3 +373,25 @@ def test_nonmember_cannot_access(client, auth_headers):
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 404
+
+
+def test_short_key_has_no_hint(client, auth_headers):
+    ws = _ws(client, auth_headers)
+    resp = client.post(
+        f"/api/workspaces/{ws}/provider-connections",
+        json={"connection_type": "openai", "api_key": "abcd"},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 201
+    assert resp.json()["has_key"] is True
+    assert resp.json()["key_hint"] is None
+
+
+def test_native_connection_name_taken_by_custom_409(client, auth_headers, fake_discovery):
+    ws = _ws(client, auth_headers)
+    custom = {"connection_type": "openai_compatible", "name": "OpenAI", "base_url": "http://h/v1"}
+    assert client.post(f"/api/workspaces/{ws}/provider-connections", json=custom, headers=auth_headers).status_code == 201
+    native = {"connection_type": "openai", "api_key": "sk-native-key-0001"}
+    resp = client.post(f"/api/workspaces/{ws}/provider-connections", json=native, headers=auth_headers)
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "A connection with this name already exists"

@@ -623,8 +623,84 @@ describe("RunWizard", () => {
     expect(screen.queryByLabelText("Tools called JSONPath")).not.toBeInTheDocument();
   });
 
+  it("requires returned turns for live per-turn metrics only", () => {
+    // A tool metric, not RAG: the catalog flag decides, not the category.
+    const metric: Metric = {
+      ...conversationCompleteness, category: "agentic", needs_returned_turns: true,
+      key: "deepeval.goal_accuracy", display_name: "Goal Accuracy",
+    };
+    const answerOnly: Metric = {
+      ...metric, needs_returned_turns: false,
+      key: "deepeval.knowledge_retention", display_name: "Knowledge Retention",
+    };
+    render(
+      <RunWizard workspaceId="workspace-1" initialDatasets={[conversationDataset]}
+        initialMetrics={[metric, answerOnly]} initialConnections={[nativeConnection]} />,
+    );
+
+    fireEvent.click(screen.getByLabelText("Goal Accuracy"));
+    fireEvent.click(screen.getByLabelText("LLM Model"));
+    fireEvent.click(screen.getByRole("option", {name: "gpt-4o"}));
+    const launch = screen.getByRole("button", {name: "Launch evaluation"});
+    expect(launch).toBeEnabled();
+    fireEvent.click(screen.getByLabelText("Live endpoint"));
+    const turns = screen.getByLabelText("Turns JSONPath");
+    expect(turns).toBeRequired();
+    expect(launch).toBeDisabled();
+    fireEvent.change(turns, {target: {value: "$.turns"}});
+    expect(launch).toBeEnabled();
+    fireEvent.change(turns, {target: {value: "  "}});
+    expect(launch).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("Goal Accuracy"));
+    fireEvent.click(screen.getByLabelText("Knowledge Retention"));
+    expect(screen.getByLabelText("Turns JSONPath")).not.toBeRequired();
+  });
+
   it("requires turns when checking a conversation metric without a dataset", () => {
     expect(missingRequirements(conversationCompleteness)).toEqual(["turns"]);
+  });
+
+  it("needs conversation turns from the dataset, not only the endpoint response", () => {
+    expect(
+      missingRequirements(conversationCompleteness, dataset, {turns: "$.turns"}),
+    ).toEqual(["turns"]);
+    expect(missingRequirements(conversationCompleteness, conversationDataset, {})).toEqual([]);
+  });
+
+  it("launches an embedding-only metric without a judge connection", async () => {
+    const similarity: Metric = {
+      ...answerRelevancy,
+      key: "ragas.semantic_similarity",
+      display_name: "Semantic Similarity",
+      resources: ["embedding"],
+    };
+    render(
+      <RunWizard
+        workspaceId="workspace-1"
+        initialDatasets={[dataset]}
+        initialMetrics={[similarity]}
+        initialConnections={[nativeConnection]}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText("Semantic Similarity"));
+    expect(screen.queryByLabelText("LLM Connection")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Embedding Connection"), {
+      target: {value: nativeConnection.id},
+    });
+    fireEvent.click(screen.getByLabelText("Embedding Model"));
+    fireEvent.click(screen.getByRole("option", {name: "text-embedding-3-small"}));
+    fireEvent.click(screen.getByRole("button", {name: "Launch evaluation"}));
+
+    await waitFor(() => {
+      const launchCall = mockedApi.mock.calls.find(
+        ([path, init]) => path === "/api/workspaces/workspace-1/runs" && init,
+      );
+      const payload = JSON.parse(String(launchCall?.[1]?.body));
+      expect(payload.judge).toEqual({
+        embedding_connection_id: nativeConnection.id,
+        embedding_model: "text-embedding-3-small",
+      });
+    });
   });
 
   it("launches deterministic Agentic metrics without judge controls or payload", async () => {
@@ -649,6 +725,29 @@ describe("RunWizard", () => {
       const payload = JSON.parse(String(launchCall?.[1]?.body));
       expect(payload.judge).toBeNull();
     });
+  });
+
+  it("does not launch when Enter is pressed in the metric search", async () => {
+    const user = userEvent.setup();
+    render(
+      <RunWizard
+        workspaceId="workspace-1"
+        initialDatasets={[agentDataset]}
+        initialMetrics={[agentLoop]}
+        initialConnections={[]}
+      />,
+    );
+    await user.click(screen.getByLabelText("Agent Loop Detection"));
+    const launches = () =>
+      mockedApi.mock.calls.filter(([path, init]) => path === "/api/workspaces/workspace-1/runs" && init);
+
+    await user.type(screen.getByLabelText("Search metrics"), "loop{Enter}");
+    expect(launches()).toHaveLength(0);
+    expect(screen.getByLabelText("Agent Loop Detection")).toBeInTheDocument();
+
+    // Control: Enter in an ordinary field still submits the form.
+    await user.type(screen.getByLabelText("Run name"), "{Enter}");
+    await waitFor(() => expect(launches()).toHaveLength(1));
   });
 
   it("shows judge controls when Task Completion is selected", () => {
@@ -954,6 +1053,106 @@ describe("RunWizard", () => {
       target: {value: "{"},
     });
     expect(launch).toBeDisabled();
+  });
+
+  it("resets a drafted JSON schema when a preset replaces the config", async () => {
+    const user = userEvent.setup();
+    const defaultSchema = {type: "object", properties: {}, additionalProperties: false};
+    const jsonMetric: Metric = {
+      ...biasMetric,
+      key: "deepeval.json_correctness",
+      display_name: "JSON Correctness",
+      config_schema: {
+        type: "object",
+        properties: {expected_schema: {type: "object", title: "Expected schema"}},
+      },
+      default_config: {expected_schema: defaultSchema},
+    };
+    mockedApi.mockImplementation((path: string) => {
+      if (path === "/api/metrics/presets") {
+        return Promise.resolve([{
+          id: "structured",
+          display_name: "Structured Output",
+          description: "JSON",
+          category: "general",
+          mode_hint: "static",
+          metric_keys: [jsonMetric.key],
+        }]) as never;
+      }
+      return Promise.resolve({id: "run-1"}) as never;
+    });
+    render(
+      <RunWizard
+        workspaceId="workspace-1"
+        initialDatasets={[dataset]}
+        initialMetrics={[jsonMetric]}
+        initialConnections={[nativeConnection]}
+      />,
+    );
+
+    await user.click(screen.getByLabelText("JSON Correctness"));
+    const editor = screen.getByLabelText("Expected schema Advanced JSON");
+    fireEvent.change(editor, {
+      target: {value: '{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}'},
+    });
+    await user.click(await screen.findByRole("button", {name: "Structured Output"}));
+
+    expect(screen.getByLabelText("Expected schema Advanced JSON")).toHaveValue(
+      JSON.stringify(defaultSchema, null, 2),
+    );
+    await user.click(screen.getByLabelText("LLM Model"));
+    await user.click(screen.getByRole("option", {name: "gpt-4.1-mini"}));
+    await user.click(screen.getByRole("button", {name: "Launch evaluation"}));
+    await waitFor(() => {
+      const launchCall = mockedApi.mock.calls.find(
+        ([path, init]) => path === "/api/workspaces/workspace-1/runs" && init,
+      );
+      expect(JSON.parse(String(launchCall?.[1]?.body)).metrics).toEqual([
+        {key: jsonMetric.key, config: {expected_schema: defaultSchema}},
+      ]);
+    });
+  });
+
+  it("shows the evaluation volume and resource mix, warning on high judge volume", async () => {
+    const user = userEvent.setup();
+    const bigDataset = {...dataset, row_count: 5000};
+    render(
+      <RunWizard
+        workspaceId="workspace-1"
+        initialDatasets={[bigDataset]}
+        initialMetrics={[biasMetric, answerRelevancy, deepAnswerRelevancy]}
+        initialConnections={[nativeConnection]}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", {name: "General"}));
+    await user.click(screen.getByLabelText("Bias"));
+    expect(screen.getByText(/5,000 rows × 1 metric = 5,000 evaluations · 1 judge/)).toBeInTheDocument();
+    expect(screen.getByText(/about 5,000 judge-scored/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", {name: "RAG"}));
+    await user.click(screen.getByLabelText("ragas.answer_relevancy"));
+    await user.click(screen.getByLabelText("deepeval.answer_relevancy"));
+    expect(
+      screen.getByText(/5,000 rows × 3 metrics = 15,000 evaluations · 3 judge, 1 embedding/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/about 15,000 judge-scored/)).toBeInTheDocument();
+  });
+
+  it("does not warn about volume for a small run", async () => {
+    const user = userEvent.setup();
+    render(
+      <RunWizard
+        workspaceId="workspace-1"
+        initialDatasets={[dataset]}
+        initialMetrics={[biasMetric]}
+        initialConnections={[nativeConnection]}
+      />,
+    );
+
+    await user.click(screen.getByLabelText("Bias"));
+    expect(screen.getByText(/2 rows × 1 metric = 2 evaluations/)).toBeInTheDocument();
+    expect(screen.queryByText(/High volume/)).not.toBeInTheDocument();
   });
 
   it("offers curated model options for a native connection", () => {

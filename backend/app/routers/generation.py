@@ -20,6 +20,7 @@ from app.models import (
     ProviderConnection,
     Workspace,
 )
+from app.reports import csv_safe
 from app.security import decrypt_secret
 
 router = APIRouter(
@@ -163,6 +164,7 @@ def create_job(
             "connection_id": connection.id,
             "connection_name": connection.name,
             "connection_type": connection.connection_type,
+            "base_url": connection.base_url,
             "model": body.generator.model,
         },
         options=body.options.model_dump(),
@@ -214,7 +216,7 @@ def cancel_job(
     ws: Workspace = Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict:
-    row = _get_job(job_id, ws.id, db)
+    row = _get_job(job_id, ws.id, db, for_update=True)
     if row.status in {"completed", "failed", "cancelled"}:
         raise HTTPException(status_code=409, detail="Generation job is already finished")
     row.status = "cancelled"
@@ -337,8 +339,8 @@ def download_records_csv(
     for record in records:
         writer.writerow(
             [
-                record.question,
-                record.answer,
+                csv_safe(record.question),
+                csv_safe(record.answer),
                 json.dumps(record.contexts, ensure_ascii=False),
             ]
         )

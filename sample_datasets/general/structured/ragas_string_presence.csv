@@ -1,0 +1,4 @@
+case,input,actual_output,expected_output,note
+case_1_all_correct,What is my order number?,Your order ORD-104233 has shipped.,ORD-104233,Order number present -> 1
+case_2_all_wrong,What is my order number?,Your order has shipped.,ORD-104233,Order number missing -> 0
+case_3_half,What is my order number?,Your order ORD-104234 has shipped.,ORD-104233,"Almost right, one digit off -> still 0 (exact substring)"

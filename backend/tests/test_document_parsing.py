@@ -45,6 +45,18 @@ def test_extract_text_txt_and_md():
     assert extract_text(b"# Title\n\nBody text.", "md") == "# Title\n\nBody text."
 
 
+def test_extract_text_trims_line_ends_in_linear_time():
+    import time
+
+    from app.documents import extract_text
+
+    assert extract_text(b"a  \t\nb \n\n c\t", "txt") == "a\nb\n\n c"
+    started = time.perf_counter()
+    # The old "[ \t]+\n" regex took tens of seconds on a run this long.
+    assert extract_text(b"a" + b" " * 200_000 + b"b", "txt").startswith("a ")
+    assert time.perf_counter() - started < 2
+
+
 def test_extract_text_html_strips_script_and_style():
     from app.documents import extract_text
 

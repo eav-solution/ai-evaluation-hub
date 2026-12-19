@@ -20,6 +20,8 @@ const SCHEMA_FIELDS = [
   "turns",
   "chatbot_role",
   "conversation_context",
+  "expected_outcome",
+  "rubrics",
   "mcp_metadata",
   "mcp_events",
 ] as const;

@@ -1,4 +1,5 @@
 import {fireEvent, render, screen} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import {describe, expect, it, vi} from "vitest";
 
 import {SearchableSelect} from "@/components/SearchableSelect";
@@ -56,6 +57,41 @@ describe("SearchableSelect", () => {
     fireEvent.click(screen.getByRole("button", {name: "M"}));
     fireEvent.change(screen.getByRole("searchbox", {name: "Search models"}), {target: {value: "zzz"}});
     expect(screen.queryByRole("option")).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("Enter in the search box picks the first match without submitting the form", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const onSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
+    render(
+      <form onSubmit={onSubmit}>
+        <SearchableSelect options={["gpt-4o", "gpt-4o-mini"]} value="gpt-4o" onChange={onChange} />
+      </form>,
+    );
+
+    await user.click(screen.getByRole("button", {name: "gpt-4o"}));
+    await user.type(screen.getByRole("searchbox", {name: "Search models"}), "mini{Enter}");
+
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onChange).toHaveBeenCalledWith("gpt-4o-mini");
+    expect(screen.queryByRole("searchbox")).toBeNull();
+  });
+
+  it("Enter with no match neither submits nor selects", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const onSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
+    render(
+      <form onSubmit={onSubmit}>
+        <SearchableSelect options={["a"]} value="" onChange={onChange} placeholder="M" />
+      </form>,
+    );
+
+    await user.click(screen.getByRole("button", {name: "M"}));
+    await user.type(screen.getByRole("searchbox", {name: "Search models"}), "zzz{Enter}");
+
+    expect(onSubmit).not.toHaveBeenCalled();
     expect(onChange).not.toHaveBeenCalled();
   });
 });

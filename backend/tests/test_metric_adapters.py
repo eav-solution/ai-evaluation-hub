@@ -72,6 +72,39 @@ def test_ragas_context_relevance_maps_retrieval_fields(monkeypatch):
     assert result.passed is True
 
 
+def test_ragas_out_of_scale_rubric_answer_keeps_judge_usage(monkeypatch):
+    from app.evals import ragas
+    from app.evals.base import EvalRow, JudgeConfig, MetricScoringError
+    from app.evals.judges import UsageTracker
+
+    tracker = UsageTracker(provider="openai", model="model")
+
+    class Result:
+        value = 9
+        reason = "off scale"
+
+    class Metric:
+        llm = type("LLM", (), {"_evalhub_usage_tracker": tracker})()
+
+        def score(self, **kwargs):
+            tracker.input_tokens, tracker.output_tokens = 7, 3
+            tracker.observed = True
+            return Result()
+
+    monkeypatch.setattr(ragas, "_make_metric", lambda *args: Metric())
+    with pytest.raises(MetricScoringError, match="outside the 1-5 scale") as error:
+        ragas.score_metric(
+            "instance_rubrics",
+            EvalRow(
+                input="q",
+                actual_output="a",
+                rubrics={f"score{n}_description": "x" for n in range(1, 6)},
+            ),
+            JudgeConfig("openai", "model", "key"),
+        )
+    assert error.value.usage == {"input_tokens": 7, "output_tokens": 3}
+
+
 def test_deepeval_adapter_uses_metric_success(monkeypatch):
     from app.evals import deepeval
     from app.evals.base import EvalRow, JudgeConfig
@@ -101,7 +134,8 @@ def test_deepeval_adapter_uses_metric_success(monkeypatch):
                     },
                 )()
             )
-            return 0.1
+            # DeepEval 4.2+ scores toxicity higher-is-better.
+            return 0.9
 
         def is_successful(self):
             return True
@@ -117,7 +151,7 @@ def test_deepeval_adapter_uses_metric_success(monkeypatch):
         JudgeConfig("openai", "model", "key"),
         {"threshold": 0.5},
     )
-    assert result.score == 0.1
+    assert result.score == pytest.approx(0.1)
     assert result.passed is True
     assert result.usage == {"input_tokens": 5, "output_tokens": 2}
     assert result.estimated_cost is None
@@ -218,6 +252,7 @@ def test_deepeval_phase_2_metric_constructors_use_validated_config(monkeypatch):
         "threshold": 0.6,
         "model": "judge",
         "async_mode": False,
+        "eval_mode": "llm",
         "include_reason": False,
         "strict_mode": True,
     }
@@ -874,7 +909,7 @@ def test_score_metric_releases_registry_even_when_measure_raises(monkeypatch):
     from deepeval.test_case.llm_test_case import _MLLM_IMAGE_REGISTRY
 
     from app.evals import deepeval
-    from app.evals.base import JudgeConfig
+    from app.evals.base import JudgeConfig, MetricScoringError
 
     class ExplodingMetric:
         def __init__(self, **kwargs):
@@ -891,7 +926,7 @@ def test_score_metric_releases_registry_even_when_measure_raises(monkeypatch):
     unrelated = MLLMImage(dataBase64="dW5yZWxhdGVk", mimeType="image/png")
     before = set(_MLLM_IMAGE_REGISTRY)
     try:
-        with pytest.raises(RuntimeError, match="judge failed"):
+        with pytest.raises(MetricScoringError, match="judge failed"):
             deepeval.score_metric(
                 "image_coherence",
                 _hydrated(_multimodal_sample()),
@@ -974,6 +1009,7 @@ def test_new_deepeval_constructors_map_config(monkeypatch):
             "threshold": 0.7,
             "model": "judge-model",
             "async_mode": False,
+            "eval_mode": "llm",
             "include_reason": True,
             "strict_mode": True,
         }

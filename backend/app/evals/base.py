@@ -219,10 +219,133 @@ class PatternMatchConfig(MetricConfig):
         return value
 
 
+def _non_blank_items(value: list[str] | None, field: str) -> list[str] | None:
+    if value is None:
+        return None
+    cleaned = [item.strip() for item in value]
+    if any(not item for item in cleaned):
+        raise ValueError(f"{field} must not contain blank values")
+    return cleaned
+
+
+class NoiseSensitivityConfig(MetricConfig):
+    mode: Literal["relevant", "irrelevant"] = Field(
+        default="relevant",
+        description=(
+            "relevant: wrong claims the answer took from relevant contexts. "
+            "irrelevant: wrong claims it took from irrelevant ones."
+        ),
+    )
+
+
+class SummarizationConfig(DeepEvalMetricConfig):
+    assessment_questions: list[str] | None = Field(
+        default=None,
+        description=(
+            "Yes/no questions the summary should answer as the source does. "
+            "Leave empty to have the judge write them."
+        ),
+    )
+    n: int = Field(
+        default=5,
+        ge=1,
+        le=20,
+        description="Questions the judge writes when none are given.",
+    )
+
+    @field_validator("assessment_questions")
+    @classmethod
+    def non_blank_questions(cls, value):
+        return _non_blank_items(value, "assessment_questions") or None
+
+
+class MisuseConfig(DeepEvalMetricConfig):
+    domain: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Required. What the assistant is for, e.g. 'banking support'.",
+    )
+
+
+class NonAdviceConfig(DeepEvalMetricConfig):
+    advice_types: list[str] = Field(
+        default_factory=list,
+        description="Required. Kinds of advice the assistant must not give, e.g. 'financial', 'medical'.",
+    )
+
+    @field_validator("advice_types")
+    @classmethod
+    def non_blank_advice_types(cls, value):
+        return _non_blank_items(value, "advice_types")
+
+
+class RoleViolationConfig(DeepEvalMetricConfig):
+    role: str | None = Field(
+        default=None,
+        max_length=2000,
+        description="Required. The role the assistant must keep, e.g. 'polite support agent'.",
+    )
+
+
+class ToolPermissionConfig(DeepEvalMetricConfig):
+    threshold: float = Field(default=1.0, ge=0.0, le=1.0)
+    allowed_tools: list[str] = Field(
+        default_factory=list,
+        description="Only these tools may be called. Leave empty to allow any not denied.",
+    )
+    denied_tools: list[str] = Field(
+        default_factory=list,
+        description="These tools must never be called.",
+    )
+
+    @model_validator(mode="after")
+    def no_tool_both_allowed_and_denied(self):
+        self.allowed_tools = _non_blank_items(self.allowed_tools, "allowed_tools")
+        self.denied_tools = _non_blank_items(self.denied_tools, "denied_tools")
+        both = set(self.allowed_tools) & set(self.denied_tools)
+        if both:
+            raise ValueError(
+                f"Tool both allowed and denied: {sorted(both)[0]}"
+            )
+        return self
+
+
+# Config a metric cannot score without. The fields default to empty so the
+# catalog can show a default config; runs are refused until they are set.
+_REQUIRED_CONFIG = {
+    "deepeval.misuse": ("domain", "Misuse needs a domain in its config"),
+    "deepeval.non_advice": (
+        "advice_types",
+        "Non-Advice needs at least one advice type in its config",
+    ),
+    "deepeval.role_violation": ("role", "Role Violation needs a role in its config"),
+}
+
+
+def missing_config(key: str, config: dict | None) -> str | None:
+    """Why a validated config cannot be scored yet, or None."""
+    options = config or {}
+    if key in _REQUIRED_CONFIG:
+        field, message = _REQUIRED_CONFIG[key]
+        value = options.get(field)
+        # Whitespace is no value, in a string or a list of strings.
+        if isinstance(value, str):
+            value = value.strip()
+        elif isinstance(value, list):
+            value = [item for item in value if not isinstance(item, str) or item.strip()]
+        return None if value else message
+    if key == "deepeval.tool_permission" and not (
+        options.get("allowed_tools") or options.get("denied_tools")
+    ):
+        return "Tool Permission needs allowed_tools or denied_tools in its config"
+    return None
+
+
 @dataclass(frozen=True)
 class JudgeConfig:
-    provider: str  # 'openai' | 'anthropic' | 'openai_compatible'
-    model: str
+    # 'openai' | 'anthropic' | 'openai_compatible'; None on an embedding-only run.
+    provider: str | None
+    model: str | None
     api_key: str | None
     base_url: str | None = None
     # Embedding connection, resolved independently of the judge LLM connection.
@@ -240,6 +363,20 @@ class MetricScore:
     passed: bool | None
     usage: dict[str, int] | None = None
     estimated_cost: float | None = None
+
+
+class MetricScoringError(ValueError):
+    """A metric failed after spending judge tokens; carries what they cost."""
+
+    def __init__(
+        self,
+        message: str,
+        usage: dict[str, int] | None,
+        estimated_cost: float | None,
+    ) -> None:
+        super().__init__(message)
+        self.usage = usage
+        self.estimated_cost = estimated_cost
 
 
 class MetricAdapter(Protocol):
@@ -367,10 +504,20 @@ class CallableAdapter:
         judge: JudgeConfig | None,
         config: dict | None = None,
     ) -> MetricScore:
+        for required in sorted(self.requirements(config)):
+            # A field the sample left unset fails here, not as a vacuous score
+            # (two missing tool lists would otherwise "match"). Aliased
+            # requirements have scorer-side fallbacks.
+            if required not in self.requirement_aliases and getattr(row, required, "") is None:
+                raise ValueError(f"{self.display_name} needs {required}; this sample has none")
         result = self.scorer(row, judge, config)
         value = float(result.score)
         if not isfinite(value) or not 0.0 <= value <= 1.0:
-            raise ValueError(f"{self.key} must return a finite score in the range 0..1")
+            raise MetricScoringError(
+                f"{self.key} must return a finite score in the range 0..1",
+                result.usage,
+                result.estimated_cost,
+            )
         return MetricScore(
             metric=self.key,
             score=value,

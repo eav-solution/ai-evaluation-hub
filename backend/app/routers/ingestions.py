@@ -136,6 +136,7 @@ def _existing_association(
     workspace_id: str,
     idempotency_key: str,
     request_hash: str,
+    sample_kind: str,
 ) -> tuple[EvaluationArtifact, Run] | None:
     artifact = (
         db.query(EvaluationArtifact)
@@ -144,7 +145,8 @@ def _existing_association(
     )
     if artifact is None:
         return None
-    if artifact.request_hash != request_hash:
+    # The hash covers the body only; the same body can go to another route.
+    if artifact.request_hash != request_hash or artifact.sample_kind != sample_kind:
         raise HTTPException(
             status_code=409,
             detail="Idempotency-Key was already used with a different request",
@@ -200,7 +202,9 @@ def _ingest_sample(
 ) -> dict[str, str]:
     raw_sample = _encode_sample(body.sample)
     request_hash = _request_hash(body)
-    existing = _existing_association(db, ws.id, idempotency_key, request_hash)
+    existing = _existing_association(
+        db, ws.id, idempotency_key, request_hash, sample_kind
+    )
     if existing is not None:
         response.status_code = 200
         return _out(*existing)
@@ -230,7 +234,9 @@ def _ingest_sample(
         )
 
     needs_judge = "judge" in resource_roles
-    if needs_judge and body.judge is None:
+    if needs_judge and (
+        body.judge is None or not body.judge.connection_id or not body.judge.model
+    ):
         raise HTTPException(
             status_code=422,
             detail="A judge connection is required for the selected metrics",
@@ -251,6 +257,7 @@ def _ingest_sample(
             "connection_id": connection.id,
             "connection_name": connection.name,
             "connection_type": connection.connection_type,
+            "base_url": connection.base_url,
             "model": body.judge.model,
         }
 
@@ -302,7 +309,9 @@ def _ingest_sample(
         db.rollback()
         if uploaded:
             _delete_losing_upload(storage_path)
-        winner = _existing_association(db, ws.id, idempotency_key, request_hash)
+        winner = _existing_association(
+            db, ws.id, idempotency_key, request_hash, sample_kind
+        )
         if winner is None:
             raise
         response.status_code = 200

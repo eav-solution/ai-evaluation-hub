@@ -14,6 +14,20 @@ export function clearToken() {
   localStorage.removeItem(TOKEN_KEY);
 }
 
+// FastAPI sends a string detail, or a list of {loc, msg} for validation errors.
+export function errorDetail(detail: unknown, status: number): string {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail) && detail.length) {
+    return detail
+      .map((item: {loc?: unknown[]; msg?: string}) => {
+        const where = (item.loc ?? []).filter((part) => part !== "body").join(".");
+        return where ? `${where}: ${item.msg}` : String(item.msg);
+      })
+      .join("; ");
+  }
+  return `Request failed (${status})`;
+}
+
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   const token = getToken();
@@ -28,7 +42,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
-    throw new Error(payload?.detail ?? `Request failed (${response.status})`);
+    throw new Error(errorDetail(payload?.detail, response.status));
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;

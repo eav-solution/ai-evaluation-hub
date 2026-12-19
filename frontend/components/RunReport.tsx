@@ -19,7 +19,9 @@ import {
 import {api, download} from "@/lib/api";
 import {AuthImage} from "@/components/AuthImage";
 import {MetricInfoButton, MetricInfoModal} from "@/components/MetricInfoModal";
-import type {Metric, Run, RunResult} from "@/lib/types";
+import type {Metric, Run, RunResultDetail, RunResultPage} from "@/lib/types";
+
+const PAGE_SIZE = 100;
 
 export function metricLabel(metricsByKey: Map<string, Metric>, key: string): string {
   return metricsByKey.get(key)?.display_name ?? key;
@@ -88,7 +90,7 @@ function filteredOtherDetails(
   const otherSample = {...fields};
   typedFields.forEach((key) => delete otherSample[key]);
   Object.assign(otherSample, extraSample);
-  for (const key of ["metadata", "tags", "source"]) {
+  for (const key of ["metadata", "tags", "source", "expected_outcome"]) {
     if (!otherSample[key]) delete otherSample[key];
     else if (Array.isArray(otherSample[key]) && !otherSample[key].length) delete otherSample[key];
     else if (
@@ -162,7 +164,10 @@ function resultDetailView(details: Record<string, unknown> | null) {
       trustedContext: null,
       agentTrace: null,
       toolsCalled: null,
-      expectedTools: null,
+      expectedTools:
+        Array.isArray(fields.expected_tools) && fields.expected_tools.length
+          ? fields.expected_tools
+          : null,
       turns: fields.turns ?? null,
       chatbotRole: fields.chatbot_role ?? null,
       conversationContext:
@@ -183,6 +188,7 @@ function resultDetailView(details: Record<string, unknown> | null) {
           "turns",
           "chatbot_role",
           "conversation_context",
+          "expected_tools",
           "mcp_metadata",
           "mcp_events",
           "normalizer_revision",
@@ -229,6 +235,121 @@ function resultDetailView(details: Record<string, unknown> | null) {
   };
 }
 
+// Loads one row's heavy details (trace, conversation) when its drill-down opens.
+// `version` changes as the run progresses, so an open drill-down picks up new scores.
+function ResultMetadata({path, version, workspaceId}: {path: string; version: string; workspaceId: string}) {
+  const [detail, setDetail] = useState<RunResultDetail | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let cancelled = false;
+    api<RunResultDetail>(path)
+      .then((next) => {
+        if (cancelled) return;
+        setDetail(next);
+        setError("");
+      })
+      .catch((reason) => {
+        if (!cancelled) setError(reason instanceof Error ? reason.message : "Could not load details");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [path, version]);
+  if (error) return <p className="error">{error}</p>;
+  if (!detail) return <p className="muted">Loading details…</p>;
+  const detailView = resultDetailView(detail.details);
+  return (
+    <div className="result-metadata-body">
+      {detailView.trustedContext !== null && (
+        <div>
+          <strong>Trusted context</strong>
+          <pre>{JSON.stringify(detailView.trustedContext, null, 2)}</pre>
+        </div>
+      )}
+      {detailView.inputBlocks !== null && (
+        <div>
+          <strong>Input blocks</strong>
+          <ContentBlocks
+            blocks={detailView.inputBlocks}
+            workspaceId={workspaceId}
+          />
+        </div>
+      )}
+      {detailView.outputBlocks !== null && (
+        <div>
+          <strong>Output blocks</strong>
+          <ContentBlocks
+            blocks={detailView.outputBlocks}
+            workspaceId={workspaceId}
+          />
+        </div>
+      )}
+      {detailView.agentTrace !== null && (
+        <div>
+          <strong>Agent trace</strong>
+          <pre>{JSON.stringify(detailView.agentTrace, null, 2)}</pre>
+        </div>
+      )}
+      {detailView.toolsCalled !== null && (
+        <div>
+          <strong>Tools called</strong>
+          <pre>{JSON.stringify(detailView.toolsCalled, null, 2)}</pre>
+        </div>
+      )}
+      {detailView.expectedTools !== null && (
+        <div>
+          <strong>Expected tools</strong>
+          <pre>{JSON.stringify(detailView.expectedTools, null, 2)}</pre>
+        </div>
+      )}
+      {detailView.turns !== null && (
+        <div>
+          <strong>Turns</strong>
+          <pre>{JSON.stringify(detailView.turns, null, 2)}</pre>
+        </div>
+      )}
+      {detailView.chatbotRole !== null && (
+        <div>
+          <strong>Chatbot role</strong>
+          <p>{String(detailView.chatbotRole)}</p>
+        </div>
+      )}
+      {detailView.conversationContext !== null && (
+        <div>
+          <strong>Conversation context</strong>
+          <pre>
+            {JSON.stringify(detailView.conversationContext, null, 2)}
+          </pre>
+        </div>
+      )}
+      {detailView.mcpEvents !== null && (
+        <div>
+          <strong>MCP events</strong>
+          <pre>{JSON.stringify(detailView.mcpEvents, null, 2)}</pre>
+        </div>
+      )}
+      {detailView.otherDetails !== null && (
+        <div>
+          <strong>Details</strong>
+          <pre>{JSON.stringify(detailView.otherDetails, null, 2)}</pre>
+        </div>
+      )}
+      {detail.usage !== null && (
+        <div>
+          <strong>Usage</strong>
+          <pre>{JSON.stringify(detail.usage, null, 2)}</pre>
+        </div>
+      )}
+      {detail.estimated_cost !== null && (
+        <div>
+          <strong>Estimated cost</strong>
+          <p>${detail.estimated_cost.toFixed(6)}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function RunReport({
   workspaceId,
   runId,
@@ -237,14 +358,18 @@ export function RunReport({
   runId: string;
 }) {
   const [run, setRun] = useState<Run | null>(null);
-  const [results, setResults] = useState<RunResult[]>([]);
+  const [page, setPage] = useState<RunResultPage | null>(null);
+  const [offset, setOffset] = useState(0);
   const [metrics, setMetrics] = useState<Metric[]>([]);
   const [activeMetric, setActiveMetric] = useState<Metric | null>(null);
   const [failuresOnly, setFailuresOnly] = useState(false);
   const [sortMetric, setSortMetric] = useState("");
   const [error, setError] = useState("");
   const base = `/api/workspaces/${workspaceId}/runs/${runId}`;
+  // Rows only change when the run makes progress or changes status.
+  const runVersion = run ? `${run.status}:${run.progress_done}` : "";
 
+  // Poll the run itself (status, progress, summaries); it is small.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     let stopped = false;
@@ -253,12 +378,15 @@ export function RunReport({
         const nextRun = await api<Run>(base);
         if (stopped) return;
         setRun(nextRun);
-        setResults(await api<RunResult[]>(`${base}/results`));
+        setError("");
         if (["pending", "running"].includes(nextRun.status)) {
           timer = setTimeout(load, 2000);
         }
       } catch (reason) {
+        if (stopped) return;
         setError(reason instanceof Error ? reason.message : "Could not load run");
+        // One failed refresh must not stop polling: try again a little later.
+        timer = setTimeout(load, 5000);
       }
     }
     load();
@@ -267,6 +395,45 @@ export function RunReport({
       clearTimeout(timer);
     };
   }, [base]);
+
+  // Fetch one page of rows, again only when the run has moved on.
+  useEffect(() => {
+    if (!runVersion) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const query = new URLSearchParams({limit: String(PAGE_SIZE), offset: String(offset)});
+    if (failuresOnly) query.set("failures_only", "true");
+    if (sortMetric) query.set("sort", sortMetric);
+    function load() {
+      api<RunResultPage>(`${base}/results?${query}`)
+        .then((next) => {
+          if (!cancelled) setPage(next);
+        })
+        .catch((reason) => {
+          if (cancelled) return;
+          // The old page no longer matches what was asked for: drop it and retry,
+          // since a finished run never changes runVersion again.
+          setPage(null);
+          setError(reason instanceof Error ? reason.message : "Could not load results");
+          timer = setTimeout(load, 5000);
+        });
+    }
+    load();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [base, runVersion, offset, failuresOnly, sortMetric]);
+
+  async function cancelRun() {
+    try {
+      setRun(await api<Run>(`${base}/cancel`, {method: "POST"}));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not cancel the run");
+      // The run may have finished meanwhile: show its real state.
+      api<Run>(base).then(setRun).catch(() => undefined);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -312,46 +479,22 @@ export function RunReport({
       : "Higher is better";
     return [`Raw ${point.raw_mean.toFixed(3)} · ${direction}`, "Comparable quality"];
   };
-  const rows = useMemo(() => {
-    const filtered = failuresOnly
-      ? results.filter(
-          (row) =>
-            row.error ||
-            Object.values(row.scores).some((score) => score.error || score.passed === false),
-        )
-      : results;
-    if (!sortMetric) return filtered;
-    const direction = metricsByKey.get(sortMetric)?.info.score_direction;
-    return [...filtered].sort((a, b) => {
-      const left = a.scores[sortMetric]?.score;
-      const right = b.scores[sortMetric]?.score;
-      if (left === null || left === undefined) {
-        return right === null || right === undefined ? a.row_index - b.row_index : 1;
-      }
-      if (right === null || right === undefined) return -1;
-      if (direction === "lower_is_better") return left - right;
-      if (direction === "higher_is_better") return right - left;
-      return a.row_index - b.row_index;
-    });
-  }, [failuresOnly, metricsByKey, results, sortMetric]);
+  const rows = page?.results ?? [];
+  const histogram = useMemo(
+    () =>
+      ["0–.2", ".2–.4", ".4–.6", ".6–.8", ".8–1"].map((range, index) => ({
+        range,
+        count: page?.score_buckets[index] ?? 0,
+      })),
+    [page],
+  );
 
-  const histogram = useMemo(() => {
-    const buckets = [
-      {range: "0–.2", min: 0, max: 0.2, count: 0},
-      {range: ".2–.4", min: 0.2, max: 0.4, count: 0},
-      {range: ".4–.6", min: 0.4, max: 0.6, count: 0},
-      {range: ".6–.8", min: 0.6, max: 0.8, count: 0},
-      {range: ".8–1", min: 0.8, max: 1.01, count: 0},
-    ];
-    results.flatMap((row) => Object.values(row.scores)).forEach((score) => {
-      if (score.score === null) return;
-      buckets.find((bucket) => score.score! >= bucket.min && score.score! < bucket.max)!.count += 1;
-    });
-    return buckets;
-  }, [results]);
-
-  if (error) return <p className="notice error">{error}</p>;
-  if (!run) return <div className="loading">Loading evaluation…</div>;
+  if (!run) {
+    return error
+      ? <p className="notice error">{error}</p>
+      : <div className="loading">Loading evaluation…</div>;
+  }
+  const total = page?.total ?? 0;
 
   return (
     <div className="stack">
@@ -368,7 +511,7 @@ export function RunReport({
           {["pending", "running"].includes(run.status) && (
             <button
               className="danger"
-              onClick={async () => setRun(await api<Run>(`${base}/cancel`, {method: "POST"}))}
+              onClick={cancelRun}
             >
               Cancel
             </button>
@@ -382,6 +525,7 @@ export function RunReport({
       {["pending", "running"].includes(run.status) && (
         <div className="progress"><span style={{width: `${run.progress_total ? run.progress_done / run.progress_total * 100 : 2}%`}} /></div>
       )}
+      {error && <p className="notice error">{error}</p>}
       {run.error && <p className="notice error">{run.error}</p>}
 
       <div className="summary-grid">
@@ -466,36 +610,24 @@ export function RunReport({
 
       <section className="panel">
         <div className="table-controls">
-          <h2>Row results <span className="muted">({rows.length})</span></h2>
-          <label className="check"><input type="checkbox" checked={failuresOnly} onChange={(event) => setFailuresOnly(event.target.checked)} /> Failures only</label>
-          <label>Sort by<select value={sortMetric} onChange={(event) => setSortMetric(event.target.value)}><option value="">Dataset order</option>{metricKeys.map((key) => <option key={key}>{key}</option>)}</select></label>
+          <h2>Row results <span className="muted">({total})</span></h2>
+          <label className="check"><input type="checkbox" checked={failuresOnly} onChange={(event) => { setFailuresOnly(event.target.checked); setOffset(0); }} /> Failures only</label>
+          <label>Sort by<select value={sortMetric} onChange={(event) => { setSortMetric(event.target.value); setOffset(0); }}><option value="">Dataset order</option>{metricKeys.map((key) => <option key={key}>{key}</option>)}</select></label>
         </div>
         <div className="table-wrap">
           <table>
             <thead><tr><th>#</th><th>Input / output</th>{metricKeys.map((key) => <th key={key}>{key}</th>)}<th>Latency</th></tr></thead>
             <tbody>
               {rows.map((row) => {
-                const detailView = resultDetailView(row.details);
                 const hasMetadata =
-                  detailView.trustedContext !== null ||
-                  detailView.agentTrace !== null ||
-                  detailView.toolsCalled !== null ||
-                  detailView.expectedTools !== null ||
-                  detailView.turns !== null ||
-                  detailView.chatbotRole !== null ||
-                  detailView.conversationContext !== null ||
-                  detailView.mcpEvents !== null ||
-                  detailView.inputBlocks !== null ||
-                  detailView.outputBlocks !== null ||
-                  detailView.otherDetails !== null ||
-                  row.usage !== null ||
-                  row.estimated_cost !== null;
+                  row.has_details || row.usage !== null || row.estimated_cost !== null;
                 return (
                   <tr key={row.id}>
                     <td>{row.row_index}</td>
                     <td className="copy-cell">
                       <strong>{row.input}</strong>
                       <p>{row.actual}</p>
+                      {row.in_progress && <span className="muted">Calling endpoint…</span>}
                       {row.error && <span className="error">{row.error}</span>}
                       {row.contexts && (
                         <details>
@@ -505,94 +637,7 @@ export function RunReport({
                       )}
                       {hasMetadata && (
                         <LazyDetails className="result-metadata" summary="Result metadata">
-                          <div className="result-metadata-body">
-                            {detailView.trustedContext !== null && (
-                              <div>
-                                <strong>Trusted context</strong>
-                                <pre>{JSON.stringify(detailView.trustedContext, null, 2)}</pre>
-                              </div>
-                            )}
-                            {detailView.inputBlocks !== null && (
-                              <div>
-                                <strong>Input blocks</strong>
-                                <ContentBlocks
-                                  blocks={detailView.inputBlocks}
-                                  workspaceId={workspaceId}
-                                />
-                              </div>
-                            )}
-                            {detailView.outputBlocks !== null && (
-                              <div>
-                                <strong>Output blocks</strong>
-                                <ContentBlocks
-                                  blocks={detailView.outputBlocks}
-                                  workspaceId={workspaceId}
-                                />
-                              </div>
-                            )}
-                            {detailView.agentTrace !== null && (
-                              <div>
-                                <strong>Agent trace</strong>
-                                <pre>{JSON.stringify(detailView.agentTrace, null, 2)}</pre>
-                              </div>
-                            )}
-                            {detailView.toolsCalled !== null && (
-                              <div>
-                                <strong>Tools called</strong>
-                                <pre>{JSON.stringify(detailView.toolsCalled, null, 2)}</pre>
-                              </div>
-                            )}
-                            {detailView.expectedTools !== null && (
-                              <div>
-                                <strong>Expected tools</strong>
-                                <pre>{JSON.stringify(detailView.expectedTools, null, 2)}</pre>
-                              </div>
-                            )}
-                            {detailView.turns !== null && (
-                              <div>
-                                <strong>Turns</strong>
-                                <pre>{JSON.stringify(detailView.turns, null, 2)}</pre>
-                              </div>
-                            )}
-                            {detailView.chatbotRole !== null && (
-                              <div>
-                                <strong>Chatbot role</strong>
-                                <p>{String(detailView.chatbotRole)}</p>
-                              </div>
-                            )}
-                            {detailView.conversationContext !== null && (
-                              <div>
-                                <strong>Conversation context</strong>
-                                <pre>
-                                  {JSON.stringify(detailView.conversationContext, null, 2)}
-                                </pre>
-                              </div>
-                            )}
-                            {detailView.mcpEvents !== null && (
-                              <div>
-                                <strong>MCP events</strong>
-                                <pre>{JSON.stringify(detailView.mcpEvents, null, 2)}</pre>
-                              </div>
-                            )}
-                            {detailView.otherDetails !== null && (
-                              <div>
-                                <strong>Details</strong>
-                                <pre>{JSON.stringify(detailView.otherDetails, null, 2)}</pre>
-                              </div>
-                            )}
-                            {row.usage !== null && (
-                              <div>
-                                <strong>Usage</strong>
-                                <pre>{JSON.stringify(row.usage, null, 2)}</pre>
-                              </div>
-                            )}
-                            {row.estimated_cost !== null && (
-                              <div>
-                                <strong>Estimated cost</strong>
-                                <p>${row.estimated_cost.toFixed(6)}</p>
-                              </div>
-                            )}
-                          </div>
+                          <ResultMetadata path={`${base}/results/${row.id}`} version={runVersion} workspaceId={workspaceId} />
                         </LazyDetails>
                       )}
                     </td>
@@ -603,7 +648,7 @@ export function RunReport({
                           <span
                             className={`score ${score?.passed === false ? "bad" : "good"}`}
                           >
-                            {score?.score?.toFixed(3) ?? "—"}
+                            {score?.in_progress ? "Scoring…" : (score?.score?.toFixed(3) ?? "—")}
                           </span>
                           {(score?.reason || score?.error) && (
                             <details>
@@ -621,6 +666,17 @@ export function RunReport({
             </tbody>
           </table>
         </div>
+        {total > PAGE_SIZE && (
+          <div className="list-row">
+            <button className="ghost" disabled={offset === 0} onClick={() => setOffset(offset - PAGE_SIZE)}>
+              Previous
+            </button>
+            <span>Rows {offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}</span>
+            <button className="ghost" disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>
+              Next
+            </button>
+          </div>
+        )}
       </section>
     </div>
   );

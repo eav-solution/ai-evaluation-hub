@@ -5,13 +5,14 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import storage
 from app.config import settings
 from app.datasets import parse_dataset
 from app.deps import get_db, get_workspace
-from app.models import Dataset, GenerationJob, OutboxEvent, Workspace
+from app.models import Dataset, GenerationJob, OutboxEvent, Run, Workspace
 
 router = APIRouter(
     prefix="/api/workspaces/{workspace_id}/datasets", tags=["datasets"]
@@ -29,6 +30,8 @@ SCHEMA_FIELDS = {
     "turns",
     "chatbot_role",
     "conversation_context",
+    "expected_outcome",
+    "rubrics",
     "mcp_metadata",
     "mcp_events",
 }
@@ -80,7 +83,9 @@ def _rows(row: Dataset) -> list[dict]:
 
 
 @router.post("", status_code=201)
-async def upload_dataset(
+# Sync on purpose: FastAPI runs it in the threadpool, so parsing, storage and
+# database work never block the event loop.
+def upload_dataset(
     name: Annotated[str, Form(min_length=1, max_length=255)],
     file: Annotated[UploadFile, File()],
     ws: Workspace = Depends(get_workspace),
@@ -89,7 +94,7 @@ async def upload_dataset(
     format = Path(file.filename or "").suffix.lower().removeprefix(".")
     if format not in {"csv", "json", "jsonl"}:
         raise HTTPException(status_code=422, detail="File must be CSV, JSON, or JSONL")
-    data = await file.read(settings.max_upload_bytes + 1)
+    data = file.file.read(settings.max_upload_bytes + 1)
     if len(data) > settings.max_upload_bytes:
         raise HTTPException(status_code=413, detail="Dataset file is too large")
     try:
@@ -170,6 +175,12 @@ def delete_dataset(
     db: Session = Depends(get_db),
 ) -> Response:
     row = _get_dataset(dataset_id, ws.id, db)
+    in_use = "Dataset is used by {} run{}. Delete those runs first."
+    runs = db.query(Run).filter_by(workspace_id=ws.id, dataset_id=row.id).count()
+    if runs:
+        raise HTTPException(
+            status_code=409, detail=in_use.format(runs, "" if runs == 1 else "s")
+        )
     key = row.storage_path
     event = OutboxEvent(
         kind="delete_object",
@@ -187,6 +198,12 @@ def delete_dataset(
         db.add(event)
         db.delete(row)
         db.commit()
+    except IntegrityError as exc:
+        # A run was created between the check and the delete.
+        db.rollback()
+        raise HTTPException(
+            status_code=409, detail="Dataset is used by a run. Delete those runs first."
+        ) from exc
     except Exception:
         db.rollback()
         raise

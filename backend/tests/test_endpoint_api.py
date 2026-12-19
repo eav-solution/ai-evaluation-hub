@@ -99,3 +99,31 @@ def test_endpoint_test_makes_single_attempt(client, auth_headers, db, monkeypatc
 
     assert response.status_code == 502
     assert len(attempts) == 1
+
+
+def test_endpoint_test_returns_502_on_dns_failure(client, auth_headers, db, monkeypatch):
+    import socket
+
+    from app import endpoints
+    from app.models import Workspace
+
+    workspace = db.query(Workspace).filter_by(name="Default").one()
+
+    def fail(*args, **kwargs):
+        raise socket.gaierror(-2, "Name or service not known")
+
+    monkeypatch.setattr(endpoints.socket, "getaddrinfo", fail)
+    response = client.post(
+        f"/api/workspaces/{workspace.id}/endpoint-test",
+        json={
+            "config": {
+                "url": "https://missing.example/evaluate?token=SECRET",
+                "body_template": {},
+                "response_jsonpath": "$.answer",
+            },
+            "input": "Hi",
+        },
+        headers=auth_headers,
+    )
+    assert response.status_code == 502
+    assert response.json()["detail"] == "Could not resolve missing.example"

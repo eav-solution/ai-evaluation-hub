@@ -3,6 +3,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -51,7 +52,10 @@ class ConnectionOut(BaseModel):
 def _out(row: ProviderConnection) -> ConnectionOut:
     key_hint = None
     if row.encrypted_key:
-        key_hint = "…" + decrypt_secret(row.encrypted_key)[-4:]
+        key = decrypt_secret(row.encrypted_key)
+        # Four characters of a short key would reveal most or all of it.
+        if len(key) >= 12:
+            key_hint = "…" + key[-4:]
     return ConnectionOut(
         id=row.id,
         name=row.name,
@@ -115,9 +119,14 @@ def create_connection(
                 status_code=409,
                 detail="A connection for this provider already exists; remove it first",
             )
+        name = (body.name or "").strip() or NATIVE_TYPES[body.connection_type]
+        if _name_taken(db, ws.id, name, exclude_id=None):
+            raise HTTPException(
+                status_code=409, detail="A connection with this name already exists"
+            )
         row = ProviderConnection(
             workspace_id=ws.id,
-            name=body.name.strip() if body.name and body.name.strip() else NATIVE_TYPES[body.connection_type],
+            name=name,
             connection_type=body.connection_type,
             base_url=None,
             encrypted_key=encrypt_secret(body.api_key),
@@ -156,7 +165,14 @@ def create_connection(
         )
 
     db.add(row)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        # A concurrent request took the name or provider slot first.
+        db.rollback()
+        raise HTTPException(
+            status_code=409, detail="A connection with this name or provider already exists"
+        ) from exc
     return _out(row)
 
 
@@ -215,6 +231,17 @@ def update_connection(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    # A stored key never follows the connection to a new destination.
+    if (
+        new_base_url != row.base_url
+        and row.encrypted_key
+        and not (body.api_key or body.clear_api_key)
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Changing the base URL needs a new API key, or clear the key",
+        )
+
     if body.clear_api_key:
         new_encrypted_key = None
     elif body.api_key:
@@ -227,10 +254,38 @@ def update_connection(
         new_api_key = None if new_encrypted_key is None else decrypt_secret(new_encrypted_key)
         _discover_or_422(new_base_url, new_api_key)
 
-    row.name = new_name
-    row.base_url = new_base_url
-    row.encrypted_key = new_encrypted_key
-    db.commit()
+    # Discovery can take seconds. Compare the whole connection we verified at
+    # write time, without holding a database lock during the network request.
+    try:
+        updated = (
+            db.query(ProviderConnection)
+            .filter_by(
+                id=row.id,
+                workspace_id=ws.id,
+                name=row.name,
+                base_url=row.base_url,
+                encrypted_key=row.encrypted_key,
+            )
+            .update(
+                {
+                    "name": new_name,
+                    "base_url": new_base_url,
+                    "encrypted_key": new_encrypted_key,
+                },
+                synchronize_session="fetch",
+            )
+        )
+        if updated != 1:
+            db.rollback()
+            raise HTTPException(
+                status_code=409, detail="Connection changed during update. Reload and try again."
+            )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409, detail="A connection with this name already exists"
+        ) from exc
     return _out(row)
 
 

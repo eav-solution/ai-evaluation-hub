@@ -126,6 +126,8 @@ def test_static_conversation_worker_persists_typed_sample(db, monkeypatch):
         "turns",
         "chatbot_role",
         "conversation_context",
+        "expected_outcome",
+        "expected_tools",
         "mcp_metadata",
         "mcp_events",
         "metadata",
@@ -330,10 +332,8 @@ def test_endpoint_conversation_worker_overrides_turns_and_isolates_bad_row(
     db.expire_all()
 
     results = db.query(RunResult).order_by(RunResult.row_index).all()
-    assert [turn["content"] for turn in requests[0]["history"]] == [
-        "seed one",
-        "seed answer",
-    ]
+    # The endpoint is asked for the reply, not sent the dataset's old one.
+    assert [turn["content"] for turn in requests[0]["history"]] == ["seed one"]
     assert len(scored) == 1
     assert scored[0].turns[-1].content == "response answer"
     assert scored[0].mcp_events[0].name == "read"

@@ -1,0 +1,4 @@
+case,input,actual_output,expected_output,note
+case_1_all_correct,How long do refunds take?,You get the money back on your card in five working days.,Refunds are paid back to your card within five business days.,"Same meaning, other words -> high score"
+case_2_all_wrong,How long do refunds take?,Our office is closed on public holidays.,Refunds are paid back to your card within five business days.,Unrelated meaning -> lowest of the three
+case_3_half,How long do refunds take?,Refunds go back to your card.,Refunds are paid back to your card within five business days.,Half the meaning (no timing) -> in between

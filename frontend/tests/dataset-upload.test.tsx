@@ -209,40 +209,56 @@ describe("DatasetUpload batch upload", () => {
     ).toHaveLength(2);
   });
 
-  it("keeps a failed upload's error after its record count resolves late", async () => {
-    mockedApi.mockRejectedValue(new Error("Server rejected this file"));
+  it("waits for a pending record count before offering the upload", async () => {
+    mockUploadApi();
     const user = userEvent.setup();
     render(<DatasetUpload workspaceId="w1" onComplete={() => {}} />);
 
-    // Give this file a `.text()` we control, so its record count stays
-    // pending until we resolve it ourselves — after the upload has failed.
+    // Give this file a `.text()` we control, so its record count stays pending.
     let resolveText!: (value: string) => void;
-    const deferred = {
-      promise: new Promise<string>((resolve) => {
-        resolveText = resolve;
-      }),
-    };
+    const pending = new Promise<string>((resolve) => {
+      resolveText = resolve;
+    });
     const file = csvFile("slow.csv", 1);
-    Object.defineProperty(file, "text", {value: () => deferred.promise});
+    Object.defineProperty(file, "text", {value: () => pending});
 
     await user.upload(filePicker(), file);
 
-    // The count never resolves, but a staged row with records===null and no
-    // error still counts as uploadable, so the button is enabled.
-    const uploadButton = await screen.findByRole("button", {name: "Upload 1 file"});
-    expect(uploadButton).toBeEnabled();
-    await user.click(uploadButton);
+    // A file still being counted could be over the 5,000-row limit.
+    expect(await screen.findByText("Counting records…")).toBeInTheDocument();
+    expect(screen.getByRole("button", {name: "Upload 0 files"})).toBeDisabled();
 
-    const row = (await screen.findByText("slow.csv")).closest(".staged-row") as HTMLElement;
-    await within(row).findByText("Server rejected this file");
-
-    // NOW let the record count resolve, well after the row has failed.
     await act(async () => {
       resolveText("input,actual_output\nq,a\n");
     });
 
-    expect(within(row).getByText("Server rejected this file")).toBeInTheDocument();
-    expect(within(row).queryByText(/record/)).toBeNull();
+    expect(screen.getByRole("button", {name: "Upload 1 file"})).toBeEnabled();
+    expect(mockedApi).not.toHaveBeenCalled();
+  });
+
+  it("does not upload a fast file while a slow one is still counting", async () => {
+    mockUploadApi();
+    const user = userEvent.setup();
+    render(<DatasetUpload workspaceId="w1" onComplete={() => {}} />);
+
+    let resolveText!: (value: string) => void;
+    const slow = csvFile("slow.csv", 1);
+    Object.defineProperty(slow, "text", {
+      value: () => new Promise<string>((resolve) => {
+        resolveText = resolve;
+      }),
+    });
+
+    await user.upload(filePicker(), [csvFile("fast.csv", 1), slow]);
+    expect(await screen.findByText("1 record")).toBeInTheDocument();
+    // Uploading now would finish the batch and strand slow.csv as staged.
+    expect(screen.getByRole("button", {name: "Upload 1 file"})).toBeDisabled();
+
+    await act(async () => {
+      resolveText("input,actual_output\nq,a\n");
+    });
+    await user.click(screen.getByRole("button", {name: "Upload 2 files"}));
+    await waitFor(() => expect(screen.getAllByText("2 columns mapped")).toHaveLength(2));
   });
 });
 
@@ -294,6 +310,41 @@ describe("DatasetUpload results", () => {
 
     await waitFor(() => expect(screen.queryByText("Needs mapping")).toBeNull());
     expect(screen.queryByText("Common / RAG")).toBeNull();
+  });
+
+  it("offers Map for an auto-mapped dataset so another column can be added", async () => {
+    const saved = (schema_map: Record<string, string>) => ({
+      id: "ds-partial",
+      name: "partial",
+      format: "csv",
+      row_count: 1,
+      storage_path: "",
+      schema_map,
+      preview: [{input: "q", response: "a"}],
+    });
+    mockedApi.mockImplementation(async (_path: string, init?: RequestInit) =>
+      init?.method === "PATCH"
+        ? saved(JSON.parse(String(init.body)).schema_map)
+        : saved({}),
+    );
+    const user = userEvent.setup();
+    render(<DatasetUpload workspaceId="w1" onComplete={() => {}} />);
+
+    const file = new File(["input,response\nq,a"], "partial.csv", {type: "text/csv"});
+    await user.upload(filePicker(), file);
+    await user.click(await screen.findByRole("button", {name: "Upload 1 file"}));
+
+    await screen.findByText("1 column mapped");
+    expect(screen.queryByText("Needs mapping")).toBeNull();
+    await user.click(screen.getByRole("button", {name: "Map"}));
+    await user.selectOptions(screen.getByLabelText("Actual output"), "response");
+    await user.click(screen.getByRole("button", {name: "Save mapping"}));
+
+    await screen.findByText("2 columns mapped");
+    const patches = mockedApi.mock.calls.filter(([, init]) => init?.method === "PATCH");
+    expect(JSON.parse(String(patches.at(-1)?.[1]?.body))).toEqual({
+      schema_map: {input: "input", actual_output: "response"},
+    });
   });
 
   it("resets the inline mapper's selection when switching to a different row's mapper", async () => {

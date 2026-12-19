@@ -216,6 +216,12 @@ class RunResult(Base):
     details: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     usage: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     estimated_cost: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # True while this row's endpoint request is in flight.
+    in_progress: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    # Bounded raw endpoint response kept for audit (not returned by list APIs).
+    response_snapshot: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
 
 class RunSummary(Base):
@@ -274,6 +280,8 @@ class GenerationJob(Base):
     )
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     unit_errors: Mapped[list] = mapped_column(JSONB, default=list)
+    # Identity of the unit list a resumed attempt must match.
+    units_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     dataset_id: Mapped[str | None] = mapped_column(
         ForeignKey("datasets.id"), nullable=True
     )

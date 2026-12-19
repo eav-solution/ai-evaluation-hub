@@ -1,3 +1,31 @@
+# Tunable settings from .env, passed through to the api and worker. A name
+# with no value is taken from .env or the shell; unset, the app default applies.
+x-app-settings: &app-settings
+  AWS_REGION:
+  JWT_EXPIRE_MINUTES:
+  MAX_UPLOAD_BYTES:
+  MAX_DATASET_ROWS:
+  EVAL_BATCH_SIZE:
+  EVALUATION_LEASE_SECONDS:
+  ENDPOINT_TIMEOUT_SECONDS:
+  ENDPOINT_RETRIES:
+  ENDPOINT_MAX_RESPONSE_BYTES:
+  MAX_DOCUMENT_BYTES:
+  MAX_DOCUMENT_EXPANDED_BYTES:
+  MAX_DOCUMENT_PAGES:
+  MAX_DOCUMENT_CHARS:
+  DOCUMENT_PARSE_TIMEOUT_SECONDS:
+  DOCUMENT_PARSE_MEMORY_BYTES:
+  MAX_DOCUMENTS_PER_JOB:
+  GENERATION_CHUNK_CHARS:
+  GENERATION_CONTEXT_CHARS:
+  GENERATION_LEASE_SECONDS:
+  PROVIDER_DISCOVERY_TIMEOUT_SECONDS:
+  PROVIDER_DISCOVERY_MAX_BYTES:
+  MAX_CUSTOM_CONNECTIONS:
+  JUDGE_MAX_TOKENS:
+  GENERATION_MAX_TOKENS:
+
 services:
   web:
     build: ./frontend
@@ -15,10 +43,12 @@ services:
   postgres:
     image: postgres:16
     environment:
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: evalhub
+    # Data services listen on this machine only; the app reaches them over
+    # the compose network.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     restart: unless-stopped
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -30,9 +60,13 @@ services:
 
   redis:
     image: redis:7
+    # Append-only file on a volume: queued tasks survive a Redis restart.
+    command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     restart: unless-stopped
+    volumes:
+      - redisdata:/data
 
   minio:
     # minio/minio đã bị xoá khỏi Docker Hub (09/2026) + quay.io chặn anon (09/2026)
@@ -41,11 +75,11 @@ services:
     user: root
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: minio
-      MINIO_ROOT_PASSWORD: minio-secret
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minio-secret}
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
     restart: unless-stopped
     volumes:
       - miniodata:/data
@@ -65,12 +99,13 @@ services:
       - "8000:8000"
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql+psycopg://postgres:postgres@postgres:5432/evalhub
-      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-me}
+      <<: *app-settings
+      DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/evalhub
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (openssl rand -hex 32)}
       FERNET_KEY: ${FERNET_KEY:-}
       S3_ENDPOINT_URL: http://minio:9000
-      AWS_ACCESS_KEY_ID: minio
-      AWS_SECRET_ACCESS_KEY: minio-secret
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minio}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minio-secret}
       S3_BUCKET: evalhub-datasets
       REDIS_URL: redis://redis:6379/0
       ALLOW_PRIVATE_ENDPOINTS: ${ALLOW_PRIVATE_ENDPOINTS:-false}
@@ -90,11 +125,13 @@ services:
     volumes:
       - ./backend:/app
     environment:
-      DATABASE_URL: postgresql+psycopg://postgres:postgres@postgres:5432/evalhub
+      <<: *app-settings
+      DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/evalhub
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (openssl rand -hex 32)}
       FERNET_KEY: ${FERNET_KEY:-}
       S3_ENDPOINT_URL: http://minio:9000
-      AWS_ACCESS_KEY_ID: minio
-      AWS_SECRET_ACCESS_KEY: minio-secret
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minio}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minio-secret}
       S3_BUCKET: evalhub-datasets
       REDIS_URL: redis://redis:6379/0
       ALLOW_PRIVATE_ENDPOINTS: ${ALLOW_PRIVATE_ENDPOINTS:-false}
@@ -114,11 +151,12 @@ services:
     volumes:
       - ./backend:/app
     environment:
-      DATABASE_URL: postgresql+psycopg://postgres:postgres@postgres:5432/evalhub
+      DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/evalhub
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (openssl rand -hex 32)}
       FERNET_KEY: ${FERNET_KEY:-}
       S3_ENDPOINT_URL: http://minio:9000
-      AWS_ACCESS_KEY_ID: minio
-      AWS_SECRET_ACCESS_KEY: minio-secret
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minio}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minio-secret}
       S3_BUCKET: evalhub-datasets
       REDIS_URL: redis://redis:6379/0
       ALLOW_PRIVATE_ENDPOINTS: ${ALLOW_PRIVATE_ENDPOINTS:-false}
@@ -133,4 +171,5 @@ services:
 volumes:
   pgdata:
   miniodata:
+  redisdata:
   frontend_node_modules:

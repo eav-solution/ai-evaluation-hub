@@ -1,10 +1,12 @@
 import csv
 import io
 import json
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from app.datasets import FORMULA_PREFIXES
 from app.models import Run, RunResult, RunSummary
 
 _environment = Environment(
@@ -32,7 +34,7 @@ def _other_result_details(
         key: value for key, value in sample.items() if key not in typed_fields
     }
     other_sample.update(extra_sample or {})
-    for key in ("metadata", "tags", "source"):
+    for key in ("metadata", "tags", "source", "expected_outcome"):
         if not other_sample.get(key):
             other_sample.pop(key, None)
     source = other_sample.get("source")
@@ -93,6 +95,7 @@ def _result_detail_view(details: dict | None) -> dict:
             "turns",
             "chatbot_role",
             "conversation_context",
+            "expected_tools",
             "mcp_metadata",
             "mcp_events",
             "normalizer_revision",
@@ -107,7 +110,7 @@ def _result_detail_view(details: dict | None) -> dict:
             "trusted_context": None,
             "agent_trace": None,
             "tools_called": None,
-            "expected_tools": None,
+            "expected_tools": sample.get("expected_tools") or None,
             "turns": sample.get("turns"),
             "chatbot_role": sample.get("chatbot_role"),
             "conversation_context": sample.get("conversation_context") or None,
@@ -191,26 +194,58 @@ def build_payload(
             }
             for item in summaries
         ],
-        "results": [
-            {
-                "row_index": item.row_index,
-                "input": item.input,
-                "expected": item.expected,
-                "actual": item.actual,
-                "contexts": item.contexts,
-                "scores": item.scores,
-                "error": item.error,
-                "latency_ms": item.latency_ms,
-                "details": item.details,
-                "usage": item.usage,
-                "estimated_cost": item.estimated_cost,
-            }
-            for item in results
-        ],
+        "results": [_result_payload(item) for item in results],
     }
 
 
+def _result_payload(item: RunResult) -> dict:
+    return {
+        "row_index": item.row_index,
+        "input": item.input,
+        "expected": item.expected,
+        "actual": item.actual,
+        "contexts": item.contexts,
+        "scores": item.scores,
+        "error": item.error,
+        "latency_ms": item.latency_ms,
+        "details": item.details,
+        "usage": item.usage,
+        "estimated_cost": item.estimated_cost,
+    }
+
+
+def csv_safe(value):
+    """Prefix text a spreadsheet would run as a formula (OWASP CSV injection).
+    Numbers, booleans and None pass through unchanged."""
+    if isinstance(value, str) and value.startswith(FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
+def iter_json(
+    run: Run,
+    summaries: list[RunSummary],
+    results: Iterable[RunResult],
+) -> Iterator[str]:
+    """The build_payload document, written one result at a time."""
+    head = build_payload(run, summaries, [])
+    yield (
+        f'{{"run": {json.dumps(head["run"], ensure_ascii=False)}, '
+        f'"summaries": {json.dumps(head["summaries"], ensure_ascii=False)}, '
+        '"results": ['
+    )
+    for index, item in enumerate(results):
+        separator = ", " if index else ""
+        yield separator + json.dumps(_result_payload(item), ensure_ascii=False)
+    yield "]}"
+
+
 def render_csv(run: Run, results: list[RunResult]) -> str:
+    return "".join(iter_csv(run, results))
+
+
+def iter_csv(run: Run, results: Iterable[RunResult]) -> Iterator[str]:
+    """The CSV export, yielded row by row so large runs can stream."""
     metric_keys = [item["key"] for item in run.metric_config["metrics"]]
     base_fields = [
         "row_index",
@@ -232,6 +267,9 @@ def render_csv(run: Run, results: list[RunResult]) -> str:
     output = io.StringIO()
     writer = csv.DictWriter(output, fieldnames=base_fields + metric_fields)
     writer.writeheader()
+    yield output.getvalue()
+    output.seek(0)
+    output.truncate()
     for result in results:
         row = {
             "row_index": result.row_index,
@@ -252,8 +290,10 @@ def render_csv(run: Run, results: list[RunResult]) -> str:
                 if isinstance(value, bool):
                     value = str(value).lower()
                 row[f"{key}.{field}"] = value
-        writer.writerow(row)
-    return output.getvalue()
+        writer.writerow({field: csv_safe(value) for field, value in row.items()})
+        yield output.getvalue()
+        output.seek(0)
+        output.truncate()
 
 
 def render_html(

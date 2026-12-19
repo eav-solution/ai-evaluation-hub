@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import {useParams} from "next/navigation";
-import {useEffect, useMemo, useState} from "react";
+import {Fragment, useEffect, useMemo, useState} from "react";
 
-import {DatasetUpload} from "@/components/DatasetUpload";
+import {ColumnMapper, DatasetUpload} from "@/components/DatasetUpload";
 import {api} from "@/lib/api";
 import {
   compatibleMetricCount,
@@ -22,6 +22,45 @@ export default function DatasetsPage() {
   const [metrics, setMetrics] = useState<Metric[]>([]);
   const [activeTab, setActiveTab] = useState<(typeof tabs)[number]>("all");
   const [error, setError] = useState("");
+  const [mapping, setMapping] = useState<Dataset | null>(null);
+  const datasetsPath = `/api/workspaces/${workspace}/datasets`;
+  const message = (reason: unknown, fallback: string) =>
+    reason instanceof Error ? reason.message : fallback;
+
+  async function toggleMapper(dataset: Dataset) {
+    if (mapping?.id === dataset.id) return setMapping(null);
+    try {
+      // The list carries no preview; the mapper needs its columns.
+      setMapping(await api<Dataset>(`${datasetsPath}/${dataset.id}`));
+    } catch (reason) {
+      setError(message(reason, "Could not load the dataset"));
+    }
+  }
+
+  async function saveMapping(dataset: Dataset, schema_map: Record<string, string>) {
+    try {
+      await api(`${datasetsPath}/${dataset.id}/schema-map`, {
+        method: "PATCH",
+        body: JSON.stringify({schema_map}),
+      });
+      setMapping(null);
+      setError("");
+      refresh();
+    } catch (reason) {
+      setError(message(reason, "Could not save the mapping"));
+    }
+  }
+
+  async function deleteDataset(dataset: Dataset) {
+    if (!window.confirm(`Delete dataset "${dataset.name}"?`)) return;
+    try {
+      await api(`${datasetsPath}/${dataset.id}`, {method: "DELETE"});
+      setError("");
+      refresh();
+    } catch (reason) {
+      setError(message(reason, "Could not delete the dataset"));
+    }
+  }
 
   async function refresh() {
     try {
@@ -93,39 +132,48 @@ export default function DatasetsPage() {
             const capabilities = datasetCapabilities(dataset);
             const compatibleCount = compatibleMetricCount(dataset, metrics);
             return (
-              <div className="list-row dataset-row" key={dataset.id}>
-                <div className="dataset-row-main">
-                  <div className="dataset-row-title">
-                    <strong>{dataset.name}</strong>
-                    <span className="dataset-badges">
-                      {capabilities.map((capability) => (
-                        <span className="capability-badge" key={capability}>
-                          {labels[capability]}
-                        </span>
-                      ))}
-                    </span>
+              <Fragment key={dataset.id}>
+                <div className="list-row dataset-row">
+                  <div className="dataset-row-main">
+                    <div className="dataset-row-title">
+                      <strong>{dataset.name}</strong>
+                      <span className="dataset-badges">
+                        {capabilities.map((capability) => (
+                          <span className="capability-badge" key={capability}>
+                            {labels[capability]}
+                          </span>
+                        ))}
+                      </span>
+                    </div>
+                    <small>
+                      {dataset.format.toUpperCase()} · {dataset.row_count} rows ·{" "}
+                      {Object.keys(dataset.schema_map).length} mappings ·{" "}
+                      <span>
+                        {compatibleCount} compatible metric
+                        {compatibleCount === 1 ? "" : "s"}
+                      </span>
+                    </small>
                   </div>
-                  <small>
-                    {dataset.format.toUpperCase()} · {dataset.row_count} rows ·{" "}
-                    {Object.keys(dataset.schema_map).length} mappings ·{" "}
-                    <span>
-                      {compatibleCount} compatible metric
-                      {compatibleCount === 1 ? "" : "s"}
-                    </span>
-                  </small>
+                  <div className="actions">
+                    <button
+                      className="ghost"
+                      aria-expanded={mapping?.id === dataset.id}
+                      onClick={() => toggleMapper(dataset)}
+                    >
+                      Map columns
+                    </button>
+                    <button className="ghost" onClick={() => deleteDataset(dataset)}>
+                      Delete
+                    </button>
+                  </div>
                 </div>
-                <button
-                  className="ghost"
-                  onClick={async () => {
-                    await api(`/api/workspaces/${workspace}/datasets/${dataset.id}`, {
-                      method: "DELETE",
-                    });
-                    refresh();
-                  }}
-                >
-                  Delete
-                </button>
-              </div>
+                {mapping?.id === dataset.id && (
+                  <ColumnMapper
+                    dataset={mapping}
+                    onSave={(schema_map) => saveMapping(dataset, schema_map)}
+                  />
+                )}
+              </Fragment>
             );
           })}
           {!visibleDatasets.length && (

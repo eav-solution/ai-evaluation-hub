@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import {usePathname, useRouter} from "next/navigation";
+import {useEffect, useState} from "react";
 
-import {clearToken} from "@/lib/api";
+import {api, clearToken} from "@/lib/api";
 
 const groups = [
   {
@@ -26,12 +27,42 @@ const groups = [
 export function WorkspaceNav({workspaceId}: {workspaceId: string}) {
   const path = usePathname();
   const router = useRouter();
+  const [workspaces, setWorkspaces] = useState<{id: string; name: string}[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api<{id: string; name: string}[]>("/api/workspaces")
+      .then((rows) => {
+        if (!cancelled) setWorkspaces(rows);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  function switchWorkspace(id: string) {
+    // Keep the section (datasets, runs…) but drop ids that belong to this workspace.
+    const section = path.split("/")[3] ?? "datasets";
+    router.push(`/w/${id}/${section}`);
+  }
+
   return (
     <aside className="sidebar">
       <Link className="brand" href={`/w/${workspaceId}/datasets`}>
         <span className="brand-mark">E</span>
         <span>EvalHub</span>
       </Link>
+      {workspaces.length > 0 && (
+        <label className="workspace-switcher">
+          Workspace
+          <select value={workspaceId} onChange={(event) => switchWorkspace(event.target.value)}>
+            {workspaces.map((workspace) => (
+              <option key={workspace.id} value={workspace.id}>{workspace.name}</option>
+            ))}
+          </select>
+        </label>
+      )}
       <nav>
         {groups.map((group) => (
           <div className="nav-group" role="group" aria-labelledby={`nav-${group.label}`} key={group.label}>

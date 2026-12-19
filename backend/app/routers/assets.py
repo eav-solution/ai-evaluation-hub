@@ -1,4 +1,5 @@
 import hashlib
+import json
 import logging
 from typing import Annotated
 
@@ -7,6 +8,8 @@ from sqlalchemy.orm import Session
 
 from app import storage
 from app.assets import ALLOWED_IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, store_image_asset
+from app.config import settings
+from app.datasets import parse_dataset
 from app.deps import get_db, get_workspace
 from app.models import (
     Dataset,
@@ -23,6 +26,12 @@ router = APIRouter(prefix="/api/workspaces/{workspace_id}/assets", tags=["assets
 
 
 def _references_asset(value, asset_id: str) -> bool:
+    # CSV cells and string fields can carry the content blocks as JSON text.
+    if isinstance(value, str) and value.lstrip().startswith(("[", "{")):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            return False
     if isinstance(value, dict):
         if value.get("asset_id") == asset_id:
             return True
@@ -45,21 +54,31 @@ def _assert_asset_unreferenced(db: Session, workspace_id: str, asset_id: str) ->
     if any(_references_asset(value, asset_id) for value in details):
         raise HTTPException(status_code=409, detail="Asset is still referenced")
 
-    paths = [
-        row[0]
-        for row in db.query(EvaluationArtifact.storage_path)
+    # Parse every stored payload rather than search its bytes: a JSON-escaped
+    # id is still a reference, and the id inside unrelated text is not.
+    sources = [
+        (path, "artifact")
+        for (path,) in db.query(EvaluationArtifact.storage_path)
         .filter_by(workspace_id=workspace_id)
         .all()
     ]
-    paths.extend(
-        row[0]
-        for row in db.query(Dataset.storage_path)
+    sources.extend(
+        db.query(Dataset.storage_path, Dataset.format)
         .filter_by(workspace_id=workspace_id)
         .all()
     )
-    needle = asset_id.encode()
+
+    def payload(path: str, format: str):
+        data = storage.get_object(path)
+        if format == "artifact":
+            return json.loads(data)
+        return parse_dataset(data, format, settings.max_dataset_rows)
+
     try:
-        referenced = any(needle in storage.get_object(path) for path in paths)
+        referenced = any(
+            _references_asset(payload(path, format), asset_id)
+            for path, format in sources
+        )
     except Exception as exc:
         raise HTTPException(
             status_code=503,

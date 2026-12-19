@@ -21,6 +21,7 @@ const commonFields = [
   ["expected_output", "Expected output"],
   ["retrieval_contexts", "Retrieval contexts"],
   ["context", "Trusted context"],
+  ["rubrics", "Rubrics (1-5)"],
 ] as const;
 
 const agentFields = [
@@ -33,6 +34,7 @@ const conversationFields = [
   ["turns", "Turns"],
   ["chatbot_role", "Chatbot role"],
   ["conversation_context", "Conversation context"],
+  ["expected_outcome", "Expected outcome"],
   ["mcp_metadata", "MCP metadata"],
   ["mcp_events", "MCP events"],
 ] as const;
@@ -254,9 +256,18 @@ export function DatasetUpload({
     fileInputRef.current?.click();
   }
 
-  const uploadable = rows.filter((row) => row.status === "staged" && !row.error);
+  // A row still counting its records might be over the row limit: wait for the count.
+  const uploadable = rows.filter(
+    (row) => row.status === "staged" && !row.error && row.records !== null,
+  );
+  // Uploading while another file is still counting would leave that file staged
+  // behind when the batch finishes, so wait for every count.
+  const counting = rows.some(
+    (row) => row.status === "staged" && !row.error && row.records === null,
+  );
   const canUpload =
     phase === "staging" &&
+    !counting &&
     uploadable.length > 0 &&
     uploadable.every((row) => row.name.trim() !== "");
 
@@ -384,7 +395,7 @@ export function DatasetUpload({
               {row.status === "uploaded" && row.needsMapping && (
                 <span className="capability-badge">Needs mapping</span>
               )}
-              {row.status === "uploaded" && row.needsMapping && row.dataset && (
+              {row.status === "uploaded" && row.dataset && (
                 <button
                   type="button"
                   onClick={() =>

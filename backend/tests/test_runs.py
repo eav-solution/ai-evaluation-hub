@@ -125,6 +125,41 @@ def test_create_run_validates_and_enqueues(client, auth_headers, db, monkeypatch
     assert queued == [event.id]
 
 
+def test_create_run_returns_409_when_the_dataset_is_deleted_meanwhile(
+    client, auth_headers, db, monkeypatch
+):
+    from app.db import SessionLocal
+    from app.models import Dataset, OutboxEvent, Run
+    from app.routers import runs
+
+    workspace, dataset, connection = _ready_dataset(db)
+    monkeypatch.setattr("app.tasks.dispatch_outbox_event", lambda event_id: True)
+    build_snapshot = runs.build_definition_snapshot
+
+    def delete_dataset_then_build(**kwargs):
+        # Another request deletes the dataset after create_run has read it.
+        with SessionLocal() as other:
+            other.query(Dataset).filter_by(id=dataset.id).delete()
+            other.commit()
+        return build_snapshot(**kwargs)
+
+    monkeypatch.setattr(runs, "build_definition_snapshot", delete_dataset_then_build)
+    response = client.post(
+        f"/api/workspaces/{workspace.id}/runs",
+        json={
+            "dataset_id": dataset.id,
+            "name": "Raced",
+            "mode": "static",
+            "metrics": [{"key": "deepeval.bias", "threshold": 0.5}],
+            "judge": {"connection_id": connection.id, "model": "gpt-4.1-mini"},
+        },
+        headers=auth_headers,
+    )
+    assert response.status_code == 409
+    assert db.query(Run).count() == 0
+    assert db.query(OutboxEvent).filter_by(kind="evaluate_run").count() == 0
+
+
 def test_create_run_normalizes_nested_metric_config_and_snapshot(
     client, auth_headers, db, monkeypatch
 ):
@@ -157,13 +192,13 @@ def test_create_run_normalizes_nested_metric_config_and_snapshot(
         }
     ]
     assert stored.definition_snapshot["libraries"] == {
-        "ragas": "0.4.3",
-        "deepeval": "4.1.0",
+        "ragas": "0.4.4",
+        "deepeval": "4.3.7",
     }
     assert stored.definition_snapshot["metrics"] == [
         {
             "key": "deepeval.geval",
-            "revision": "1",
+            "revision": "2",
             "config": {
                 "threshold": 0.5,
                 "rubric": "Be concise",
@@ -180,6 +215,7 @@ def test_create_run_normalizes_nested_metric_config_and_snapshot(
         "connection_id": connection.id,
         "connection_name": connection.name,
         "connection_type": connection.connection_type,
+        "base_url": None,
         "model": "gpt-4.1-mini",
     }
     serialized = str(stored.definition_snapshot).lower()
@@ -1488,3 +1524,106 @@ def test_delete_pending_run_removes_evaluation_outbox_and_keeps_dataset(
     assert db.get(Run, run_id) is None
     assert db.get(Dataset, dataset_id) is not None
     assert db.get(OutboxEvent, event_id) is None
+
+
+def _running_run(db, workspace, dataset):
+    from app.models import Run
+
+    run = Run(
+        workspace_id=workspace.id,
+        dataset_id=dataset.id,
+        name="Running",
+        mode="endpoint",
+        metric_config={"metrics": [{"key": "deepeval.bias"}]},
+        judge_config={},
+        status="running",
+        attempt=1,
+    )
+    db.add(run)
+    db.commit()
+    return run
+
+
+def test_cancel_run_waits_for_worker_and_keeps_completion(
+    client, auth_headers, db, wait_for_lock_wait
+):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.db import SessionLocal
+    from app.models import Run
+
+    workspace, dataset, _ = _ready_dataset(db)
+    run = _running_run(db, workspace, dataset)
+    # The worker is mid-commit of completion, holding the run row.
+    worker = SessionLocal()
+    worker.query(Run).filter_by(id=run.id).update(
+        {Run.status: "completed"}, synchronize_session=False
+    )
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        cancel = executor.submit(
+            client.post,
+            f"/api/workspaces/{workspace.id}/runs/{run.id}/cancel",
+            headers=auth_headers,
+        )
+        wait_for_lock_wait()
+        worker.commit()
+        worker.close()
+        response = cancel.result(timeout=10)
+
+    assert response.status_code == 409
+    db.expire_all()
+    assert db.get(Run, run.id).status == "completed"
+
+
+def test_cancel_run_interrupts_in_flight_work(client, auth_headers, db):
+    from app.models import RunResult
+
+    workspace, dataset, _ = _ready_dataset(db)
+    run = _running_run(db, workspace, dataset)
+    scored = {"score": 1.0, "reason": "ok", "passed": True, "error": None}
+    pending = {"score": None, "reason": None, "passed": None, "error": None}
+    db.add_all(
+        [
+            RunResult(
+                workspace_id=workspace.id,
+                run_id=run.id,
+                row_index=0,
+                input="calling",
+                scores={},
+                in_progress=True,
+            ),
+            RunResult(
+                workspace_id=workspace.id,
+                run_id=run.id,
+                row_index=1,
+                input="scoring",
+                scores={
+                    "done": {**scored, "in_progress": False},
+                    "busy": {**pending, "in_progress": True},
+                },
+            ),
+        ]
+    )
+    db.commit()
+
+    response = client.post(
+        f"/api/workspaces/{workspace.id}/runs/{run.id}/cancel",
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    db.expire_all()
+    calling, scoring = (
+        db.query(RunResult).filter_by(run_id=run.id).order_by(RunResult.row_index)
+    )
+    assert calling.in_progress is False
+    assert "interrupted" in calling.error.lower()
+    assert scoring.error is None
+    assert scoring.scores["done"] == {**scored, "in_progress": False}
+    assert scoring.scores["busy"]["in_progress"] is False
+    assert "interrupted" in scoring.scores["busy"]["error"].lower()
+    results = client.get(
+        f"/api/workspaces/{workspace.id}/runs/{run.id}/results",
+        headers=auth_headers,
+    ).json()["results"]
+    assert [item["in_progress"] for item in results] == [False, False]

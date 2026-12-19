@@ -226,6 +226,8 @@ def test_snapshot_recovery_reuses_committed_run_asset_without_remote_refetch(
 
     workspace = _workspace(db, "multimodal-snapshot-recovery@example.com")
     run, _ = _static_run(db, workspace, [], object_store)
+    run.status, run.attempt = "running", 1
+    db.commit()
     remote_url = "https://images.example/recover.png"
     fetches = []
 
@@ -238,14 +240,14 @@ def test_snapshot_recovery_reuses_committed_run_asset_without_remote_refetch(
         input=[{"type": "image", "url": remote_url}],
         actual_output=[{"type": "text", "text": "first attempt"}],
     )
-    tasks._hydrate_image_blocks(db, workspace.id, run.id, first, {})
+    tasks._hydrate_image_blocks(db, workspace.id, run.id, 1, first, {})
 
     # A fresh cache models worker recovery after snapshot commit but before result commit.
     recovered = MultimodalSample(
         input=[{"type": "image", "url": remote_url}],
         actual_output=[{"type": "text", "text": "recovered attempt"}],
     )
-    tasks._hydrate_image_blocks(db, workspace.id, run.id, recovered, {})
+    tasks._hydrate_image_blocks(db, workspace.id, run.id, 1, recovered, {})
 
     snapshots = db.query(EvaluationAsset).filter_by(run_id=run.id).all()
     assert fetches == [remote_url]
@@ -405,7 +407,10 @@ def test_recovery_hydration_failure_terminalizes_in_progress_metric(
             "actual_output": [{"type": "image", "asset_id": "missing"}],
         }
     ]
-    run, _ = _static_run(db, workspace, rows, object_store)
+    # test.next is still unscored, so the row needs its hydrated sample.
+    run, _ = _static_run(
+        db, workspace, rows, object_store, metric_keys=("test.image", "test.next")
+    )
     db.add(
         RunResult(
             workspace_id=workspace.id,
@@ -442,12 +447,13 @@ def test_recovery_hydration_failure_terminalizes_in_progress_metric(
         tasks,
         "METRICS",
         {
-            "test.image": _adapter(
-                "test.image",
+            key: _adapter(
+                key,
                 lambda *args: (_ for _ in ()).throw(
                     AssertionError("scorer called after hydration failure")
                 ),
             )
+            for key in ("test.image", "test.next")
         },
     )
 
@@ -455,9 +461,84 @@ def test_recovery_hydration_failure_terminalizes_in_progress_metric(
     db.expire_all()
 
     result = db.query(RunResult).filter_by(run_id=run.id).one()
-    assert result.error == "Image asset not found"
+    assert result.error == "All metrics failed"
+    assert result.scores["test.next"]["error"] == "Image asset not found"
     assert result.scores["test.image"]["in_progress"] is False
     assert "interrupted" in result.scores["test.image"]["error"].lower()
+
+
+def test_recovery_sample_failure_keeps_committed_scores(
+    db, monkeypatch, object_store
+):
+    from app import tasks
+    from app.models import Run, RunResult
+
+    workspace = _workspace(db, "multimodal-recovery-keeps@example.com")
+    row = {
+        "input": [{"type": "text", "text": "Question"}],
+        "actual_output": [{"type": "image", "asset_id": "missing"}],
+    }
+    run, _ = _static_run(
+        db, workspace, [row, row], object_store, metric_keys=("test.image", "test.next")
+    )
+    scored = {
+        "test.image": {
+            "score": 1.0,
+            "reason": "ok",
+            "passed": True,
+            "error": None,
+            "in_progress": False,
+        }
+    }
+    db.add_all(
+        [
+            # Hydration fails: the stored asset is gone.
+            RunResult(
+                workspace_id=workspace.id,
+                run_id=run.id,
+                row_index=0,
+                input="Question",
+                actual="",
+                scores=scored,
+                details={"sample": {"kind": "multimodal", **row}},
+            ),
+            # Rebuilding the stored sample itself fails.
+            RunResult(
+                workspace_id=workspace.id,
+                run_id=run.id,
+                row_index=1,
+                input="Question",
+                actual="",
+                scores=scored,
+                details={"sample": {"kind": "multimodal", "input": "not blocks"}},
+            ),
+        ]
+    )
+    db.commit()
+    monkeypatch.setattr(
+        tasks,
+        "METRICS",
+        {
+            key: _adapter(
+                key,
+                lambda *args: (_ for _ in ()).throw(
+                    AssertionError("scorer called without a sample")
+                ),
+            )
+            for key in ("test.image", "test.next")
+        },
+    )
+
+    tasks.evaluate_run.run(run.id)
+    db.expire_all()
+
+    assert db.get(Run, run.id).status == "completed"
+    results = db.query(RunResult).filter_by(run_id=run.id).all()
+    for result in results:
+        assert result.error is None
+        assert result.scores["test.image"]["score"] == 1.0
+        assert result.scores["test.next"]["error"]
+        assert result.scores["test.next"]["in_progress"] is False
 
 
 def test_ingestion_multimodal_artifact_is_hydrated_and_scored(
@@ -577,12 +658,120 @@ def test_snapshot_commit_failure_rolls_back_and_attempts_logged_storage_cleanup(
         raise RuntimeError("cleanup failed")
 
     monkeypatch.setattr(tasks.storage, "delete_object", cleanup)
+    monkeypatch.setattr(tasks, "_lock_if_owner", lambda *args: True)
 
     with caplog.at_level("ERROR"), pytest.raises(
         RuntimeError, match="snapshot commit failed"
     ):
-        tasks._hydrate_image_blocks(db, "workspace-1", "run-1", sample, {})
+        tasks._hydrate_image_blocks(db, "workspace-1", "run-1", 1, sample, {})
 
     assert db.rolled_back is True
     assert deleted == [expected_path]
     assert "Failed to clean up image snapshot" in caplog.text
+
+
+def test_recovery_skips_hydration_for_fully_scored_row(
+    db, monkeypatch, object_store
+):
+    from app import tasks
+    from app.models import Run, RunResult
+
+    workspace = _workspace(db, "multimodal-scored@example.com")
+    asset = _asset(db, workspace, object_store, data=b"scored")
+    rows = [
+        {
+            "input": [{"type": "text", "text": "Question"}],
+            "actual_output": [{"type": "image", "asset_id": asset.id}],
+        }
+    ]
+    run, _ = _static_run(db, workspace, rows, object_store)
+    score = {
+        "score": 1.0,
+        "reason": "done",
+        "passed": True,
+        "error": None,
+        "in_progress": False,
+    }
+    db.add(
+        RunResult(
+            workspace_id=workspace.id,
+            run_id=run.id,
+            row_index=0,
+            input="Question",
+            actual="",
+            scores={"test.image": score},
+            details={
+                "sample": {
+                    "kind": "multimodal",
+                    "input": [{"type": "text", "text": "Question"}],
+                    "actual_output": [{"type": "image", "asset_id": asset.id}],
+                    "metadata": {},
+                    "tags": [],
+                    "source": {"row_index": 0},
+                    "normalizer_revision": "1",
+                }
+            },
+        )
+    )
+    db.commit()
+    # Object store outage for the image after the row was fully scored.
+    del object_store[asset.storage_path]
+    monkeypatch.setattr(
+        tasks,
+        "METRICS",
+        {
+            "test.image": _adapter(
+                "test.image",
+                lambda *args: (_ for _ in ()).throw(
+                    AssertionError("completed metric repeated")
+                ),
+            )
+        },
+    )
+
+    tasks.evaluate_run.run(run.id)
+    db.expire_all()
+
+    result = db.query(RunResult).filter_by(run_id=run.id).one()
+    assert result.error is None
+    assert result.scores == {"test.image": score}
+    assert db.get(Run, run.id).status == "completed"
+
+
+def test_stale_worker_does_not_commit_image_snapshot_after_takeover(
+    db, monkeypatch, object_store
+):
+    from app import tasks
+    from app.db import SessionLocal
+    from app.models import EvaluationAsset, Run, RunResult
+
+    workspace = _workspace(db, "multimodal-snapshot-takeover@example.com")
+    rows = [
+        {
+            "input": [{"type": "text", "text": "Question"}],
+            "actual_output": [{"type": "image", "url": "https://images.example/a.png"}],
+        }
+    ]
+    run, _ = _static_run(db, workspace, rows, object_store)
+    run_id = run.id
+
+    def fetch(url):
+        # Recovery hands the run to attempt 2 while this worker downloads.
+        with SessionLocal() as other:
+            other.query(Run).filter_by(id=run_id).update({Run.attempt: 2})
+            other.commit()
+        return b"remote-png", "image/png"
+
+    monkeypatch.setattr(tasks, "fetch_remote_image", fetch, raising=False)
+    monkeypatch.setattr(
+        tasks,
+        "METRICS",
+        {"test.image": _adapter("test.image", lambda *args: pytest.fail("scored"))},
+    )
+
+    tasks.evaluate_run.run(run_id)
+    db.expire_all()
+
+    assert db.query(EvaluationAsset).filter_by(run_id=run_id).count() == 0
+    assert db.query(RunResult).filter_by(run_id=run_id).count() == 0
+    assert set(object_store) == {f"datasets/{workspace.id}/multimodal.json"}

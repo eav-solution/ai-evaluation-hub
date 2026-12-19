@@ -63,6 +63,8 @@ export type Metric = {
   config_schema: Record<string, unknown>;
   default_config: Record<string, unknown>;
   recommended: boolean;
+  // Reads per-turn retrieval context or tool calls: a live run needs returned turns.
+  needs_returned_turns?: boolean;
   info: MetricInfo;
 };
 
@@ -107,6 +109,8 @@ export type Score = {
   reason: string | null;
   passed: boolean | null;
   error: string | null;
+  /** Being scored right now; error is set only if recovery or cancel interrupts it. */
+  in_progress?: boolean;
 };
 
 export type RunResult = {
@@ -119,9 +123,25 @@ export type RunResult = {
   scores: Record<string, Score>;
   error: string | null;
   latency_ms: number | null;
-  details: Record<string, unknown> | null;
+  has_details: boolean;
   usage: Record<string, unknown> | null;
   estimated_cost: number | null;
+  /** The endpoint request for this row is still in flight. */
+  in_progress?: boolean;
+};
+
+// One row with its heavy details (trace, conversation), fetched on demand.
+export type RunResultDetail = Omit<RunResult, "has_details"> & {
+  details: Record<string, unknown> | null;
+};
+
+export type RunResultPage = {
+  results: RunResult[];
+  total: number;
+  limit: number;
+  offset: number;
+  // Counts of scores in [0, .2), [.2, .4), [.4, .6), [.6, .8), [.8, 1] over the whole run.
+  score_buckets: number[];
 };
 
 export type DocumentFile = {

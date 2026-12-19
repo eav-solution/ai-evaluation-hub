@@ -1,4 +1,6 @@
+import {useState} from "react";
 import {fireEvent, render, screen} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import {describe, expect, it, vi} from "vitest";
 
 import {MetricConfigForm} from "@/components/MetricConfigForm";
@@ -85,6 +87,32 @@ describe("MetricConfigForm", () => {
     expect(screen.queryByText("Enter valid JSON.")).not.toBeInTheDocument();
     expect(onValidityChange).toHaveBeenLastCalledWith(true);
     expect(onChange).toHaveBeenLastCalledWith({expected_schema: {type: "object"}});
+  });
+
+  it("keeps typed newlines in a list field and reports the trimmed list", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    function Harness() {
+      const [value, setValue] = useState<Record<string, unknown>>({});
+      return (
+        <MetricConfigForm
+          metric={metric}
+          value={value}
+          onChange={(next) => {
+            onChange(next);
+            setValue(next);
+          }}
+          onValidityChange={vi.fn()}
+        />
+      );
+    }
+    render(<Harness />);
+
+    const field = screen.getByLabelText("Prompt instructions");
+    await user.type(field, "search{Enter}lookup ");
+
+    expect(field).toHaveValue("search\nlookup ");
+    expect(onChange).toHaveBeenLastCalledWith({prompt_instructions: ["search", "lookup"]});
   });
 
   it("renders Agentic adapter configuration controls from schema metadata", () => {

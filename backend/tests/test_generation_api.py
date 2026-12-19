@@ -697,7 +697,7 @@ def test_download_records_csv_excludes_deleted_and_escapes(
         json={"deleted": True},
         headers=auth_headers,
     )
-    tricky = 'He said, "hi"\nnew line'
+    tricky = '=He said, "hi"\nnew line'
     client.patch(
         f"/api/workspaces/{workspace_id}/generation-jobs/{job['id']}/records/{records[1]['id']}",
         json={"answer": tricky},
@@ -711,7 +711,14 @@ def test_download_records_csv_excludes_deleted_and_escapes(
     rows = list(csvlib.DictReader(io.StringIO(response.text)))
     assert len(rows) == len(records) - 1
     assert records[0]["question"] not in {row["question"] for row in rows}
-    assert tricky in {row["answer"] for row in rows}
+    # Spreadsheets must not run the cell as a formula.
+    assert "'" + tricky in {row["answer"] for row in rows}
+    # Uploaded back as a dataset, the cell holds the original value again.
+    from app.datasets import parse_dataset
+
+    reimported = parse_dataset(response.content, "csv", 100)
+    assert tricky in {row["answer"] for row in reimported}
+    assert all(not row["answer"].startswith("'") for row in reimported)
 
 
 def test_download_records_csv_requires_completed(
@@ -772,3 +779,45 @@ def test_create_job_custom_connection(client, auth_headers, object_store, fake_g
         generator={"connection_id": conn.id, "model": "missing"},
     )
     assert stale.status_code == 422
+
+
+def test_cancel_job_waits_for_worker_and_keeps_completion(
+    client, auth_headers, db, workspace_with_key, wait_for_lock_wait
+):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.db import SessionLocal
+    from app.models import GenerationJob
+
+    job = GenerationJob(
+        workspace_id=workspace_with_key,
+        name="Finishing",
+        document_ids=["doc-x"],
+        mode="chunk",
+        requested_count=3,
+        max_count=3,
+        generator_config={"provider": "openai", "model": "m"},
+        options={},
+        status="running",
+    )
+    db.add(job)
+    db.commit()
+    # The worker is mid-commit of completion, holding the job row.
+    worker = SessionLocal()
+    worker.query(GenerationJob).filter_by(id=job.id).update(
+        {GenerationJob.status: "completed"}, synchronize_session=False
+    )
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        cancel = executor.submit(
+            client.post,
+            f"/api/workspaces/{workspace_with_key}/generation-jobs/{job.id}/cancel",
+            headers=auth_headers,
+        )
+        wait_for_lock_wait()
+        worker.commit()
+        worker.close()
+        response = cancel.result(timeout=10)
+
+    assert response.status_code == 409
+    db.expire_all()
+    assert db.get(GenerationJob, job.id).status == "completed"

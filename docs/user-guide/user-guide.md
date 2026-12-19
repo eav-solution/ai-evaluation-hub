@@ -16,7 +16,7 @@ Open the sign-in page, enter your work email and password, then select **Sign in
 
 ### 2. Add a provider connection
 
-Open **Settings** from the left navigation. Under **Provider connections**, select the connection type, add the requested details, and select **Save connection**. The application verifies the connection before it saves it.
+Open **Settings** from the left navigation. Under **Provider connections**, select the connection type, add the requested details, and select **Save connection**. An OpenAI-compatible connection is checked by listing its models before it is saved. OpenAI and Anthropic keys are saved as entered and are first used when a run or generation job calls the provider.
 
 - Choose **OpenAI** or **Anthropic** for a standard provider key.
 - Choose **OpenAI-compatible** for another compatible service. Give it a clear name and base URL; its key may be optional.
@@ -86,7 +86,7 @@ The **Datasets** screen is the starting point for evaluations. You can upload CS
 
 - Give each dataset a name that explains its purpose, such as `Support answers — July sample`.
 - Review the small preview, then map its columns to the meanings above.
-- Only `input` is required to save a mapping, but the metrics and answer modes available later depend on the fields you mapped.
+- A mapping needs `input`, or `turns` for a conversation dataset. The metrics and answer modes available later depend on the fields you mapped.
 - Select **Delete** only when the dataset is no longer needed; removing it also removes it from this workspace.
 
 Use a small, non-sensitive sample first. Do not upload customer conversations, credentials, private documents, or personal data unless your organization has approved sharing that material with the selected provider.
@@ -101,7 +101,7 @@ From **Datasets**, select **Generate from documents** to create question-and-ans
 2. Name the job and choose **Per chunk** for several focused questions, or **Whole document** for broader questions.
 3. Choose the number of records, an optional language, and the provider connection and model.
 4. Launch the job. The job list shows progress; you can cancel a pending or running job.
-5. When it completes, select **Review**. You can edit a question, answer, or context; delete or restore a record; and then save the approved records as a dataset.
+5. When it completes, select **Review**. You can edit a question, answer, or context, and delete or restore a record. Then select **Download CSV** and upload that file on the **Datasets** page to use the records as a dataset.
 
 > **Source-data note.** Generation sends document content to the provider connection you choose. Use only documents that are appropriate to share with that provider, and keep the first job small to understand possible provider charges.
 
@@ -113,7 +113,7 @@ The **Runs** screen lists each evaluation and its status. Select **New evaluatio
 
 Open a completed run to view its report. The report lets you:
 
-- Read the overall mean score and pass rate.
+- Read each metric's mean, median, and pass rate.
 - Compare metric scores and their score distribution.
 - Sort rows by metric, or show only failures.
 - Expand a row to inspect its input, actual answer, contexts, reasons, errors, and latency.
@@ -131,6 +131,8 @@ The evaluation wizard uses four steps: dataset, metrics, answer source, and judg
 
 **Live endpoint.** Choose this when EvalHub should call your application for each input. Provide the endpoint URL, HTTP method, optional headers, a JSON request template, and the JSON path that identifies the answer in the response (for example, `$.answer`). Test with a non-sensitive endpoint and data first. Do not place passwords, private tokens, or customer data in headers or the request template.
 
+For live conversations, map the starting `turns` in your dataset. A final assistant reply in the dataset is not sent to the endpoint, because the live answer replaces it. With only an answer in the response, EvalHub replaces that final reply or appends a reply after a user or tool message. Metrics that read each assistant turn's retrieval or tool calls (the four Turn RAG metrics, Goal Accuracy, Conversation Tool Correctness, MCP Task Completion and Multi-turn MCP Use) need **Turns JSONPath** (for example, `$.turns`) set to the full returned conversation, so they score what your system did rather than the dataset's history. Each assistant turn must include its own `retrieval_context` or `tools_called`.
+
 **Judge and launch.** Choose the provider connection and model that will judge the answers, name the run, then launch it. The run uses the selected provider, so its requests can incur provider charges.
 
 ### Model Benchmarks: browse public evidence
@@ -141,7 +143,7 @@ The evaluation wizard uses four steps: dataset, metrics, answer source, and judg
 
 - Switch among **Text & Code**, **Multimodal**, and **Specs & Pricing**.
 - Filter by provider or search the full model name.
-- Select a column heading to sort a benchmark.
+- Read each benchmark's leaderboard, which ranks models by their score.
 - Select the information button beside a benchmark to read what it measures and its limitations.
 - Select a model or a score to open its source, method, setup, and verification details.
 

@@ -1,0 +1,147 @@
+[
+  {
+    "case": "case_1_all_correct",
+    "turns": [
+      {
+        "role": "user",
+        "content": "What's the weather in Hanoi?"
+      },
+      {
+        "role": "assistant",
+        "content": "Let me check.",
+        "tools_called": [
+          {
+            "name": "get_weather",
+            "arguments": {
+              "city": "Hanoi"
+            },
+            "output": {
+              "forecast": "sunny"
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": "Please email that to me."
+      },
+      {
+        "role": "assistant",
+        "content": "Done.",
+        "tools_called": [
+          {
+            "name": "send_email",
+            "arguments": {
+              "to": "me",
+              "body": "Sunny in Hanoi"
+            },
+            "output": {
+              "sent": true
+            }
+          }
+        ]
+      }
+    ],
+    "expected_tools": [
+      "get_weather",
+      "send_email"
+    ],
+    "note": "Both expected tools called across the turns -> 1.0"
+  },
+  {
+    "case": "case_2_all_wrong",
+    "turns": [
+      {
+        "role": "user",
+        "content": "What's the weather in Hanoi?"
+      },
+      {
+        "role": "assistant",
+        "content": "Let me check.",
+        "tools_called": [
+          {
+            "name": "search_web",
+            "arguments": {
+              "query": "weather"
+            },
+            "output": {
+              "results": []
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": "Please email that to me."
+      },
+      {
+        "role": "assistant",
+        "content": "Done.",
+        "tools_called": [
+          {
+            "name": "post_tweet",
+            "arguments": {
+              "text": "weather"
+            },
+            "output": {
+              "posted": true
+            }
+          }
+        ]
+      }
+    ],
+    "expected_tools": [
+      "get_weather",
+      "send_email"
+    ],
+    "note": "Neither expected tool called -> 0.0"
+  },
+  {
+    "case": "case_3_half",
+    "turns": [
+      {
+        "role": "user",
+        "content": "What's the weather in Hanoi?"
+      },
+      {
+        "role": "assistant",
+        "content": "Let me check.",
+        "tools_called": [
+          {
+            "name": "get_weather",
+            "arguments": {
+              "city": "Hanoi"
+            },
+            "output": {
+              "forecast": "sunny"
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": "Please email that to me."
+      },
+      {
+        "role": "assistant",
+        "content": "Done.",
+        "tools_called": [
+          {
+            "name": "post_tweet",
+            "arguments": {
+              "text": "weather"
+            },
+            "output": {
+              "posted": true
+            }
+          }
+        ]
+      }
+    ],
+    "expected_tools": [
+      "get_weather",
+      "send_email"
+    ],
+    "note": "One of two expected tools called -> 0.5"
+  }
+]
