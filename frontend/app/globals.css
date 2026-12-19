@@ -372,8 +372,13 @@ dialog.benchmark-info-modal::backdrop { background: rgba(24, 24, 38, .42); }
 .benchmark-info-section ul { display: grid; gap: 4px; margin: 0; padding-left: 18px; }
 
 /* Settings */
-.settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 18px; }
-.inline-form { display: grid; grid-template-columns: auto 1fr auto; gap: 9px; margin-top: 18px; }
+.settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 18px; align-items: start; }
+/* Add-member row: email input chiếm chiều ngang chính (≥240px, giãn full);
+   select + button bọc xuống dòng khi panel hẹp; cùng chiều cao. */
+.inline-form { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 18px; align-items: stretch; }
+.inline-form input { flex: 1 1 240px; min-width: 0; }
+.inline-form select { flex: 0 0 auto; width: auto; min-width: 112px; }
+.inline-form button { flex: 0 0 auto; border-radius: 8px; }
 
 @media (max-width: 760px) {
   .app-shell { grid-template-columns: 1fr; }
@@ -470,7 +475,30 @@ button.metric-info-close { position: absolute; top: 15px; right: 16px; width: 30
 .leaderboard-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .leaderboard-rank { color: var(--muted); font-size: 12px; font-weight: 700; text-align: right; }
 .leaderboard-main { display: grid; gap: 4px; min-width: 0; }
-.leaderboard-label { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; }
+.leaderboard-label { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; position: relative; }
+/* Hover tooltip: full model name khi label bị cắt bằng ellipsis (data-tip từ row.name).
+   Bubble absolute theo label, z-index cao để nổi trên card kế bên; không bắt mouse. */
+.leaderboard-label[data-tip]:hover::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 0;
+  top: calc(100% + 6px);
+  z-index: 60;
+  width: max-content;
+  max-width: 460px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #101019;
+  color: #f4f4f8;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: normal;
+  word-break: break-word;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .45);
+  pointer-events: none;
+}
 .leaderboard-label > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .leaderboard-label > :not(:first-child) { flex-shrink: 0; }
 .leaderboard-older-marker { color: var(--muted); font-size: 11px; white-space: nowrap; }

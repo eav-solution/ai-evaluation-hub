@@ -206,7 +206,7 @@ function LeaderboardCard({entry, onOpenInfo}: {entry: LeaderboardEntry; onOpenIn
             <li key={row.key} className="leaderboard-row">
               <span className="leaderboard-rank">{row.rank}</span>
               <div className="leaderboard-main">
-                <div className="leaderboard-label">{row.label}{row.badges}</div>
+                <div className="leaderboard-label" data-tip={row.name || undefined}>{row.label}{row.badges}</div>
                 {row.extra}
                 <div className="leaderboard-bar-track">
                   <div className="leaderboard-bar" aria-hidden="true" style={{width: `${row.barPercent}%`}} />

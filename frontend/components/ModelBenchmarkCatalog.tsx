@@ -139,7 +139,6 @@ export function ModelBenchmarkCatalog(): ReactNode {
                 <button
                   type="button"
                   className="model-benchmark-model-button"
-                  title={model.display_name}
                   aria-label={`View details for ${model.display_name}`}
                   onClick={() => setDetailSelection({kind: "model", model, provider})}
                 >

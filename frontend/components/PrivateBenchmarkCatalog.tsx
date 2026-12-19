@@ -10,14 +10,21 @@ import {api} from "@/lib/api";
 import {
   barPercent,
   filterModels,
+  groupByReleaseYear,
+  isArchived,
   publicScoreFor,
   rankRows,
+  releaseYear,
   scoreDelta,
+  sortByReleaseDateDesc,
+  TIERS,
   type BenchmarkDefinition,
   type BenchmarkScore,
   type BenchmarkView,
   type ModelBenchmarkCatalogPayload,
+  type ModelFilters,
   type ModelRecord,
+  type ModelTier,
   type PrivateBenchmarkCatalogPayload,
   type PrivateBenchmarkResult,
   type RunConfiguration,
@@ -40,6 +47,13 @@ type Selection = {
 
 type Data = {pub: ModelBenchmarkCatalogPayload; priv: PrivateBenchmarkCatalogPayload};
 
+type ModelsView = {
+  current: ModelRecord[];
+  older: ModelRecord[];
+  olderGroups: Array<{year: string; models: ModelRecord[]}>;
+  included: ModelRecord[];
+};
+
 const decimals = (n: number) => Math.max(1, String(n).split(".")[1]?.length ?? 0);
 const deltaPrecision = (a: number, b: number) => Math.max(decimals(a), decimals(b));
 
@@ -53,8 +67,9 @@ export function PrivateBenchmarkCatalog(): ReactNode {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [view, setView] = useState<PrivateView>("text_code");
-  const [providerId, setProviderId] = useState("all");
-  const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState<ModelFilters>({tier: "all", providerId: "all", query: ""});
+  // "current" = current models only, "all" = current + older, a year = older models released that year only.
+  const [modelSet, setModelSet] = useState("current");
   const [infoBenchmark, setInfoBenchmark] = useState<BenchmarkDefinition | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
   const mountedRef = useRef(true);
@@ -89,10 +104,16 @@ export function PrivateBenchmarkCatalog(): ReactNode {
     };
   }, [load]);
 
-  const models = useMemo(
-    () => (data ? filterModels(data.pub.models, {tier: "all", providerId, query}) : []),
-    [data, providerId, query],
-  );
+  const models = useMemo((): ModelsView => {
+    if (!data) return {current: [], older: [], olderGroups: [], included: []};
+    const filtered = filterModels(data.pub.models, filters);
+    const current = filtered.filter((model) => !isArchived(model));
+    const older = sortByReleaseDateDesc(filtered.filter(isArchived));
+    const olderGroups = groupByReleaseYear(older);
+    const shownCurrent = modelSet === "current" || modelSet === "all" ? current : [];
+    const shownOlder = modelSet === "current" ? [] : modelSet === "all" ? older : older.filter((model) => releaseYear(model) === modelSet);
+    return {current, older, olderGroups, included: [...shownCurrent, ...shownOlder]};
+  }, [data, filters, modelSet]);
 
   if (loading) return <p className="notice">Loading private benchmarks…</p>;
   if (error) {
@@ -111,7 +132,7 @@ export function PrivateBenchmarkCatalog(): ReactNode {
   const entries: LeaderboardEntry[] = pub.benchmarks
     .filter((benchmark) => benchmark.track === view && priv.results.some((r) => r.benchmark_id === benchmark.id))
     .map((benchmark) => {
-      const candidates = models.flatMap((model) => priv.configurations
+      const candidates = models.included.flatMap((model) => priv.configurations
         .filter((configuration) => configuration.model_id === model.id)
         .flatMap((configuration) => {
           const result = priv.results.find((r) => r.configuration_id === configuration.id && r.benchmark_id === benchmark.id);
@@ -127,8 +148,7 @@ export function PrivateBenchmarkCatalog(): ReactNode {
             key: configuration.id,
             rank,
             name: text,
-            label: <span title={text}>{text}</span>,
-            badges: <span className="leaderboard-muted">{configuration.precision}</span>,
+            label: <span>{text}</span>,
             value: result.value,
             unit: benchmark.unit,
             barPercent: barPercent(result.value, benchmark),
@@ -144,6 +164,11 @@ export function PrivateBenchmarkCatalog(): ReactNode {
       return {benchmark, rows};
     });
 
+  const yearOptions = models.olderGroups.map((group) => ({year: group.year, count: group.models.length}));
+  if (modelSet !== "current" && modelSet !== "all" && !yearOptions.some((option) => option.year === modelSet)) {
+    yearOptions.push({year: modelSet, count: 0});
+  }
+
   return (
     <section className="model-benchmark-catalog" aria-label="Private benchmarks">
       <div className="model-benchmark-controls">
@@ -156,15 +181,44 @@ export function PrivateBenchmarkCatalog(): ReactNode {
         </div>
         <div className="model-benchmark-filters">
           <label>
+            Models
+            <select value={modelSet} onChange={(event) => setModelSet(event.target.value)}>
+              <option value="current">Current ({models.current.length})</option>
+              <option value="all">Current + older ({models.current.length + models.older.length})</option>
+              <optgroup label="Older, by release year">
+                {yearOptions.map((option) => (
+                  <option key={option.year} value={option.year}>{option.year} ({option.count})</option>
+                ))}
+              </optgroup>
+            </select>
+          </label>
+          <label>
+            Tier
+            <select
+              value={filters.tier}
+              onChange={(event) => setFilters((current) => ({...current, tier: event.target.value as ModelTier | "all"}))}
+            >
+              <option value="all">All tiers</option>
+              {(Object.keys(TIERS) as ModelTier[]).map((tier) => <option key={tier} value={tier}>{TIERS[tier].name}</option>)}
+            </select>
+          </label>
+          <label>
             Provider
-            <select value={providerId} onChange={(event) => setProviderId(event.target.value)}>
+            <select
+              value={filters.providerId}
+              onChange={(event) => setFilters((current) => ({...current, providerId: event.target.value}))}
+            >
               <option value="all">All providers</option>
               {pub.providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.display_name}</option>)}
             </select>
           </label>
           <label>
             Search full model name
-            <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} />
+            <input
+              type="search"
+              value={filters.query}
+              onChange={(event) => setFilters((current) => ({...current, query: event.target.value}))}
+            />
           </label>
         </div>
       </div>
@@ -173,11 +227,11 @@ export function PrivateBenchmarkCatalog(): ReactNode {
         <p className="model-benchmark-tier-empty" role="status">
           No private results yet.
         </p>
-      ) : models.length === 0 || entries.every((entry) => entry.rows.length === 0) ? (
+      ) : models.included.length === 0 || entries.every((entry) => entry.rows.length === 0) ? (
         <p className="model-benchmark-tier-empty" role="status">No models match these filters</p>
       ) : (
         <BenchmarkLeaderboard
-          key={view + providerId + query}
+          key={view + JSON.stringify(filters) + modelSet}
           entries={entries}
           onOpenInfo={setInfoBenchmark}
         />
