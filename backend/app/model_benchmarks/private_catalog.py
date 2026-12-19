@@ -104,8 +104,13 @@ CONFIGURATIONS = (
         "(2/30), AIME25 3.3% (1/30), GPQA 4.5% (9/198). AIME-26 added 19/12: 32k run truncated "
         "10% (3/30, at-threshold); per owner directive the 2 truncated-wrong items were "
         "re-run @64k (1 flipped correct, 1 genuine miss) — recorded value 93.33 reflects the "
-        "budget mix, see result notes. Raw data: ~/llmbench/qwen4_ab/reasoning32k-ninfer-high/, "
-        "reasoning32k-aime26-ninfer-high/, aime26-64k-recheck-ninfer-high/.",
+        "budget mix, see result notes. Owner directive 19/12 (extended): truncated-wrong "
+        "items re-run @64k across AIME-24/25/26 + GPQA — net flips AIME-24 +1 (76.67), "
+        "AIME-25 +0 (86.67, genuine miss), AIME-26 +1 (93.33), GPQA +4 (83.84); remaining "
+        "misses at 64k are genuine, not budget-caused. "
+        "Raw data: ~/llmbench/qwen4_ab/reasoning32k-ninfer-high/, "
+        "reasoning32k-aime26-ninfer-high/, aime26-64k-recheck-ninfer-high/, "
+        "reasoning64k-recheck-ninfer-high/.",
     ),
     RunConfiguration(
         id="qwen4-35b-a3b-ninfer-med",
@@ -331,39 +336,47 @@ RESULTS = (
     PrivateBenchmarkResult(
         configuration_id="qwen4-35b-a3b-ninfer-32k-high",
         benchmark_id="aime-2024",
-        value=73.33,
-        run_at=date(2026, 12, 13),
+        value=76.67,
+        run_at=date(2026, 12, 19),
         setup=(
             SetupDetail(label="n", value="30 (AIME 2024 I+II)"),
             SetupDetail(label="scoring", value="exact integer final answer"),
         ),
-        notes="22/30; truncation 6.7% (2 items hit 32768); error 0; avg 47.9s/item. "
-        "16k arm scored 66.67 (trunc 16.7%) — budget comparison only, not recorded.",
+        notes="23/30 (76.67). Budget mix per owner directive 19/12: 28 items @32k + the 2 "
+        "32k-truncated-wrong items re-run @64k — _13 flipped CORRECT (197✓); _3 still wrong "
+        "at full 64k (pred 384 vs gold 385, off-by-one — genuine near-miss). Post-recheck "
+        "truncation 0/30; error 0. Original run 13/12: 22/30 @32k (trunc 6.7%); 16k arm "
+        "66.67 (trunc 16.7%) not recorded.",
     ),
     PrivateBenchmarkResult(
         configuration_id="qwen4-35b-a3b-ninfer-32k-high",
         benchmark_id="aime-2025",
         value=86.67,
-        run_at=date(2026, 12, 13),
+        run_at=date(2026, 12, 19),
         setup=(
             SetupDetail(label="n", value="30 (AIME 2025)"),
             SetupDetail(label="scoring", value="exact integer final answer"),
         ),
-        notes="26/30; truncation 3.3% (1 item hit 32768); error 0; avg 25.2s/item. "
-        "16k arm scored 73.33 (trunc 16.7%) — budget comparison only, not recorded.",
+        notes="26/30 — UNCHANGED after recheck. Owner directive 19/12: the single "
+        "32k-truncated-wrong item (_14) re-run @64k — still WRONG (pred 123 vs gold 735, "
+        "full 65k consumed) = genuine miss, not budget-caused. Original run 13/12: 26/30 "
+        "@32k (trunc 3.3%); 16k arm 73.33 not recorded.",
     ),
     PrivateBenchmarkResult(
         configuration_id="qwen4-35b-a3b-ninfer-32k-high",
         benchmark_id="gpqa-diamond",
-        value=81.82,
-        run_at=date(2026, 12, 17),
+        value=83.84,
+        run_at=date(2026, 12, 19),
         setup=(
             SetupDetail(label="n", value="198 (GPQA Diamond, hendrydong mirror)"),
             SetupDetail(label="scoring", value="boxed \\boxed{X} first, answer-first letter cascade fallback"),
         ),
-        notes="162/198; truncation 4.5% (9 items hit 32768); error 0; avg 20.1s/item. "
-        "16k arm scored 80.30 (trunc 12.6%) — budget comparison only, not recorded. "
-        "8k run discarded (trunc 19%). Resumed 17/12 from the 32/198 checkpoint; completed 23:21.",
+        notes="166/198 (83.84). Budget mix per owner directive 19/12: 193 items @32k + the "
+        "5 truncated-wrong items re-run @64k — 4 flipped CORRECT (_8 B, _12 B, _15 B, _64 C: "
+        "corrected its 32k answer B); _10 still wrong (C vs D at full 64k) = genuine miss. "
+        "Remaining truncation 4/198 = seeded 32k-CORRECT items (kept as-is). error 0. "
+        "Original 17/12: 162/198 @32k (trunc 4.5%, resumed from 32/198 checkpoint); 16k arm "
+        "80.30 not recorded; 8k discarded (trunc 19%).",
     ),
     # --- Qwen4-35B-A3B @ NInfer, effort medium (chain 18/12) ---
     PrivateBenchmarkResult(
