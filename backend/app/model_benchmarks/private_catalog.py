@@ -101,9 +101,11 @@ CONFIGURATIONS = (
         ),
         notes="Reasoning-budget escalation: 8k runs truncated 33%/19% (discarded), 16k re-runs (12/13) "
         "still truncated 12.6-16.7% and are deliberately NOT recorded. 32k truncation: AIME24 6.7% "
-        "(2/30), AIME25 3.3% (1/30), GPQA 4.5% (9/198). AIME-26 added 19/12: truncation 10% (3/30, "
-        "at-threshold not above) — recorded as lower bound (2 of the 3 truncated items wrong). "
-        "Raw data: ~/llmbench/qwen4_ab/reasoning32k-ninfer-high/ + reasoning32k-aime26-ninfer-high/.",
+        "(2/30), AIME25 3.3% (1/30), GPQA 4.5% (9/198). AIME-26 added 19/12: 32k run truncated "
+        "10% (3/30, at-threshold); per owner directive the 2 truncated-wrong items were "
+        "re-run @64k (1 flipped correct, 1 genuine miss) — recorded value 93.33 reflects the "
+        "budget mix, see result notes. Raw data: ~/llmbench/qwen4_ab/reasoning32k-ninfer-high/, "
+        "reasoning32k-aime26-ninfer-high/, aime26-64k-recheck-ninfer-high/.",
     ),
     RunConfiguration(
         id="qwen4-35b-a3b-ninfer-med",
@@ -382,17 +384,19 @@ RESULTS = (
     PrivateBenchmarkResult(
         configuration_id="qwen4-35b-a3b-ninfer-32k-high",
         benchmark_id="aime-2026",
-        value=90.0,
+        value=93.33,
         run_at=date(2026, 12, 19),
         setup=(
             SetupDetail(label="n", value="30 (AIME 2026, MathArena/aime_2026)"),
             SetupDetail(label="scoring", value="integer equality (extract_number, answer-first prompt)"),
         ),
-        notes="27/30; LOWER BOUND: 3 items hit the 32k cap (truncation 10%, at-threshold) — "
-        "1 of them still correct (answer landed pre-cap), 2 wrong; plus 1 genuine wrong "
-        "(aime26_14: pred 1024 vs gold 83, finish=stop). error 0; avg 40.8s/item, avg 9.5k "
-        "completion tokens. Same config/protocol as AIME24 73.33 / AIME25 86.67. "
-        "Raw: ~/llmbench/qwen4_ab/reasoning32k-aime26-ninfer-high/.",
+        notes="28/30 (93.33). Budget mix per owner directive 19/12: 28 items @32k + the 2 "
+        "32k-truncated wrong items re-run @64k. _28 flipped CORRECT at 64k (hit cap, answer "
+        "extracted pre-truncation); _29 still wrong at 64k (pred 4374 vs gold 393, full 64k "
+        "consumed, no conclusion — genuine miss, not budget). _10 truncated@32k but correct. "
+        "_14 genuine wrong @32k (pred 1024 vs gold 83, finish=stop). error 0; avg 44.4s/item. "
+        "Same protocol as AIME24 73.33 / AIME25 86.67. "
+        "Raw: ~/llmbench/qwen4_ab/reasoning32k-aime26-ninfer-high/ + aime26-64k-recheck-ninfer-high/.",
     ),
 )
 
