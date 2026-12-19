@@ -50,6 +50,8 @@ AUGUST_AUDIT_AT = date(2026, 8, 29)
 LAST_VERIFIED_AT = date(2026, 12, 5)
 JULY_AUDIT_AT = date(2026, 7, 13)
 ARCHIVED_AT = date(2026, 12, 5)
+DECEMBER_UPDATE_AT = date(2026, 12, 17)
+LATE_DECEMBER_UPDATE_AT = date(2026, 12, 19)
 
 
 def _source(
@@ -266,6 +268,30 @@ OPENAI_GPT_62_SOL_MODEL = _source(
     None,
     verified_at=LAST_VERIFIED_AT,
 )
+OPENAI_GPT_63_ASTRA = _source(
+    "Introducing GPT-6.3 Astra",
+    "OpenAI",
+    "openai",
+    "https://openai.com/index/introducing-gpt-6-3-astra/",
+    date(2026, 12, 11),
+    verified_at=DECEMBER_UPDATE_AT,
+)
+OPENAI_GPT_63_SYSTEM_CARD = _source(
+    "GPT-6.3 Astra System Card",
+    "OpenAI",
+    "openai",
+    "https://deploymentsafety.openai.com/gpt-6-3-astra",
+    date(2026, 12, 11),
+    verified_at=DECEMBER_UPDATE_AT,
+)
+OPENAI_GPT_63_ASTRA_MODEL = _source(
+    "GPT-6.3 Astra model documentation",
+    "OpenAI",
+    "openai",
+    "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+    None,
+    verified_at=DECEMBER_UPDATE_AT,
+)
 OPENAI_GPT_6_LUNA_MODEL = _source(
     "GPT-6 Luna model documentation",
     "OpenAI",
@@ -358,6 +384,22 @@ GOOGLE_GEMINI_4_HYDROGEN = _source(
     date(2026, 11, 12),
     verified_at=LAST_VERIFIED_AT,
 )
+GOOGLE_GEMINI_HELIUM = _source(
+    "Gemini Helium model card",
+    "Google DeepMind",
+    "google",
+    "https://deepmind.google/models/model-cards/gemini-helium/",
+    date(2026, 12, 18),
+    verified_at=LATE_DECEMBER_UPDATE_AT,
+)
+GOOGLE_GEMINI_HELIUM_DOCS = _source(
+    "What's new in Gemini Helium (Gemini API)",
+    "Google",
+    "google",
+    "https://aistudio.google.com/docs/whats-new-gemini-helium",
+    None,
+    verified_at=LATE_DECEMBER_UPDATE_AT,
+)
 GOOGLE_API_PRICING = _source(
     "Gemini Developer API pricing",
     "Google",
@@ -391,6 +433,30 @@ META_MUSE_EMBER = _source(
     "https://dev.meta.ai/models/muse-ember",
     None,
     verified_at=LAST_VERIFIED_AT,
+)
+META_MUSE_EMBER_11 = _source(
+    "Muse Ember 1.1: Pushing the Intelligence-Efficiency Frontier",
+    "Meta",
+    "meta",
+    "https://research.meta.ai/blog/muse-ember-1-1",
+    date(2026, 12, 8),
+    verified_at=DECEMBER_UPDATE_AT,
+)
+META_MUSE_GLIMMER_15 = _source(
+    "Muse Glimmer 1.5: Pushing the Frontier of Local Agentic Models",
+    "Meta",
+    "meta",
+    "https://research.meta.ai/blog/muse-glimmer-1-5",
+    date(2026, 12, 18),
+    verified_at=LATE_DECEMBER_UPDATE_AT,
+)
+META_MUSE_GLIMMER_15_CARD = _source(
+    "meta-models/Muse-Glimmer-1.5-30B model card",
+    "Meta",
+    "meta",
+    "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B",
+    None,
+    verified_at=LATE_DECEMBER_UPDATE_AT,
 )
 
 # xAI
@@ -589,6 +655,14 @@ DEEPSEEK_V41_FLASH_1017_CARD = _source(
     "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017",
     date(2026, 10, 17),
     verified_at=LAST_VERIFIED_AT,
+)
+DEEPSEEK_V41_FLASH_1214_CARD = _source(
+    "DeepSeek-V4.1-Flash-1214 model card",
+    "DeepSeek",
+    "deepseek",
+    "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214",
+    date(2026, 12, 14),
+    verified_at=DECEMBER_UPDATE_AT,
 )
 DEEPSEEK_V32 = _source(
     "DeepSeek API change log: DeepSeek-V3.2",
@@ -1015,6 +1089,26 @@ DEEPSEEK_OFF_PEAK_CONDITION = "All hours outside the peak window, at half the pe
 
 MODELS = (
     ModelRecord(
+        id="gpt-6-3-astra",
+        display_name="GPT-6.3 Astra",
+        api_model_id="gpt-6.3-astra",
+        provider_id="openai",
+        tier=ModelTier.FRONTIER,
+        tier_reason="OpenAI introduces GPT-6.3 Astra as its new flagship model for the hardest work, replacing GPT-6.2 Astra at unchanged API pricing.",
+        release_date=date(2026, 12, 11),
+        context_window_tokens=1_050_000,
+        input_modalities=(Modality.TEXT, Modality.IMAGE, Modality.AUDIO),
+        output_modalities=(Modality.TEXT,),
+        weights_status=WeightsStatus.CLOSED,
+        availability=Availability.OFFICIAL_API,
+        pricing=_reported_pricing_bands(
+            OPENAI_GPT_63_ASTRA_MODEL,
+            _openai_bands((8.0, 0.4, 40.0), (16.0, 0.8, 60.0)),
+        ),
+        specification_source=OPENAI_GPT_63_ASTRA_MODEL,
+        verified_at=DECEMBER_UPDATE_AT,
+    ),
+    ModelRecord(
         id="gpt-6-2-astra",
         display_name="GPT-6.2 Astra",
         api_model_id="gpt-6.2-astra",
@@ -1032,6 +1126,7 @@ MODELS = (
         ),
         specification_source=OPENAI_GPT_62_ASTRA_MODEL,
         verified_at=LAST_VERIFIED_AT,
+        archived_at=DECEMBER_UPDATE_AT,
     ),
     ModelRecord(
         id="gpt-6-2-sol",
@@ -1254,6 +1349,35 @@ MODELS = (
         verified_at=LAST_VERIFIED_AT,
     ),
     ModelRecord(
+        id="gemini-helium",
+        display_name="Gemini Helium",
+        api_model_id="gemini-helium",
+        provider_id="google",
+        tier=ModelTier.LITE,
+        tier_reason="Google positions Gemini Helium as the successor to Gemini Hydrogen for high-volume workloads, parallel subagents, and complex everyday tasks, at the same API price; Hydrogen remains served with no shutdown date announced.",
+        release_date=date(2026, 12, 18),
+        context_window_tokens=1_000_000,
+        input_modalities=(
+            Modality.TEXT,
+            Modality.IMAGE,
+            Modality.AUDIO,
+            Modality.VIDEO,
+            Modality.PDF,
+        ),
+        output_modalities=(Modality.TEXT,),
+        weights_status=WeightsStatus.CLOSED,
+        availability=Availability.OFFICIAL_API,
+        pricing=_reported_pricing(
+            GOOGLE_GEMINI_HELIUM_DOCS,
+            1.5,
+            0.075,
+            7.5,
+            "Standard paid Gemini API price per 1 million tokens; context caching is implicit only (explicit caching is not supported)",
+        ),
+        specification_source=GOOGLE_GEMINI_HELIUM,
+        verified_at=LATE_DECEMBER_UPDATE_AT,
+    ),
+    ModelRecord(
         id="muse-wonder",
         display_name="Muse Wonder",
         api_model_id="muse-wonder-1.0",
@@ -1332,6 +1456,56 @@ MODELS = (
         ),
         specification_source=META_MUSE_EMBER,
         verified_at=LAST_VERIFIED_AT,
+    ),
+    ModelRecord(
+        id="muse-ember-1-1",
+        display_name="Muse Ember 1.1",
+        api_model_id="muse-ember-1.1",
+        provider_id="meta",
+        tier=ModelTier.LITE,
+        tier_reason="Meta calls Muse Ember 1.1 an update to its smallest, most efficient model: smarter across agents, coding and multimodal work at about half the cost per task.",
+        release_date=date(2026, 12, 8),
+        context_window_tokens=1_000_000,
+        input_modalities=(Modality.TEXT, Modality.IMAGE, Modality.AUDIO, Modality.VIDEO),
+        output_modalities=(Modality.TEXT,),
+        weights_status=WeightsStatus.CLOSED,
+        availability=Availability.OFFICIAL_API,
+        pricing=_reported_pricing_bands(
+            META_MUSE_EMBER_11,
+            (
+                _reported_band(
+                    "standard",
+                    "Standard",
+                    "Meta Model API price for new input and output tokens; no long-context premium",
+                    0.07,
+                    None,
+                    0.35,
+                    is_base=True,
+                ),
+            ),
+        ),
+        specification_source=META_MUSE_EMBER_11,
+        verified_at=DECEMBER_UPDATE_AT,
+    ),
+    ModelRecord(
+        id="muse-glimmer-1-5",
+        display_name="Muse Glimmer 1.5",
+        api_model_id=None,
+        provider_id="meta",
+        tier=ModelTier.LITE,
+        tier_reason="Meta's 30B open-weights local-agent model under Apache 2.0, built on the Muse Glimmer 1.0 architecture; Meta calls it the best locally deployable model of its size for agentic and coding work.",
+        release_date=date(2026, 12, 18),
+        context_window_tokens=1_000_000,
+        input_modalities=(Modality.TEXT, Modality.IMAGE, Modality.VIDEO),
+        output_modalities=(Modality.TEXT,),
+        weights_status=WeightsStatus.OPEN_WEIGHT,
+        availability=Availability.OFFICIAL_WEIGHTS,
+        pricing=_not_applicable_pricing(
+            META_MUSE_GLIMMER_15_CARD,
+            "Meta supplies official weights under Apache 2.0; no direct Meta token price applies.",
+        ),
+        specification_source=META_MUSE_GLIMMER_15,
+        verified_at=LATE_DECEMBER_UPDATE_AT,
     ),
     ModelRecord(
         id="grok-4-7",
@@ -1681,8 +1855,8 @@ MODELS = (
                 ),
             ),
         ),
-        specification_source=DEEPSEEK_V41_FLASH,
-        verified_at=LAST_VERIFIED_AT,
+        specification_source=DEEPSEEK_V41_FLASH_1214_CARD,
+        verified_at=DECEMBER_UPDATE_AT,
     ),
     ModelRecord(
         id="deepseek-v3-2",
@@ -2494,6 +2668,31 @@ AA_LIMIT = (
 )
 HLE_INFO_DATASET = "Humanity's Last Exam, 2,500 expert-written questions finalized April 2025."
 
+VALS_INDEX_SOURCE = _source(
+    "Vals Index",
+    "Vals AI",
+    None,
+    "https://www.vals.ai/benchmarks/vals_index",
+    None,
+    verified_at=DECEMBER_UPDATE_AT,
+)
+AA_INTELLIGENCE_INDEX_SOURCE = _source(
+    "Artificial Analysis Intelligence Index v5.0.2",
+    "Artificial Analysis",
+    None,
+    "https://artificialanalysis.ai/evaluations/artificial-analysis-intelligence-index",
+    None,
+    verified_at=DECEMBER_UPDATE_AT,
+)
+VALS_CODE_MIGRATION_SOURCE = _source(
+    "Vals Code Migration v1.1",
+    "Vals AI",
+    None,
+    "https://www.vals.ai/benchmarks/code-migration-v1-1",
+    None,
+    verified_at=DECEMBER_UPDATE_AT,
+)
+
 
 EXTENDED_BENCHMARKS = (
     _percent_benchmark(
@@ -2864,6 +3063,77 @@ EXTENDED_BENCHMARKS = (
         ),
         BABYVISION_SOURCE,
     ),
+    _percent_benchmark(
+        "vals-index",
+        "Vals Index v2.3",
+        BenchmarkTrack.TEXT_CODE,
+        BenchmarkCategory.GENERAL_KNOWLEDGE,
+        "Vals Index v2.3, a GDP-weighted composite of Vals professional-work task sets (finance, coding, legal, tax)",
+        PROVIDER_SETUP,
+        _info(
+            "Accuracy on real-world professional work tasks across finance, coding, legal, and tax domains.",
+            "Vals Index v2.3 professional-work task sets, GDP-weighted by Vals AI.",
+            "Task accuracy reported as a percentage; higher is better.",
+            "Higher scores indicate stronger performance on professional work tasks.",
+            ("Vals AI harness runs; provider-reported rows may differ from the Vals leaderboard.",),
+            (
+                "Composite of domain task sets with Vals AI's GDP weighting.",
+                HARNESS_LIMIT,
+                CROSS_PROVIDER_LIMIT,
+            ),
+        ),
+        VALS_INDEX_SOURCE,
+    ),
+    BenchmarkDefinition(
+        id="aa-intelligence-index",
+        display_name="AA Intelligence Index v5.0.2",
+        track=BenchmarkTrack.TEXT_CODE,
+        category=BenchmarkCategory.GENERAL_KNOWLEDGE,
+        dataset_edition=(
+            "Artificial Analysis Intelligence Index v5.0.2: AA-Briefcase v1.1, AutomationBench-AA, "
+            "Terminal-Bench 4.1, FrontierCode-AA 2.0, AA-Omniscience v1.1, GDP.pdf, HLE-Diamond, "
+            "CritPt v2 (hard subset), Terminal-Bench-Science 0.1"
+        ),
+        unit="index",
+        minimum=0,
+        maximum=100,
+        direction=ScoreDirection.HIGHER_IS_BETTER,
+        setup_variant="Artificial Analysis harness; provider-reported rows cite their effort setting",
+        info=_info(
+            "Composite index aggregating nine evaluations across knowledge work, coding, science, and general knowledge.",
+            "Artificial Analysis Intelligence Index v5.0.2, nine-evaluation composite.",
+            "Weighted composite of the nine evaluations reported as an index score, not a task percentage.",
+            "Higher scores indicate stronger overall capability across the nine evaluations.",
+            ("All evaluations are conducted independently by Artificial Analysis.",),
+            (
+                "Composite index; not directly comparable to single-task percentages.",
+                "Index versions change the component set; v4.x scores are not comparable to v5.x.",
+                AA_LIMIT,
+                CROSS_PROVIDER_LIMIT,
+            ),
+        ),
+        official_source=AA_INTELLIGENCE_INDEX_SOURCE,
+    ),
+    _percent_benchmark(
+        "vals-code-migration",
+        "Vals Code Migration v1.1",
+        BenchmarkTrack.TEXT_CODE,
+        BenchmarkCategory.CODING,
+        "Vals Code Migration v1.1",
+        PROVIDER_SETUP,
+        _info(
+            "Rewriting programs into another language without changing how they work.",
+            "Vals Code Migration v1.1 task set.",
+            "Migration success rate reported as a percentage.",
+            "Higher scores indicate more faithful cross-language code migrations.",
+            ("Vals AI harness runs; provider-reported rows may differ from the Vals leaderboard.",),
+            (
+                HARNESS_LIMIT,
+                CROSS_PROVIDER_LIMIT,
+            ),
+        ),
+        VALS_CODE_MIGRATION_SOURCE,
+    ),
 )
 
 
@@ -3128,6 +3398,40 @@ DEEPSEEK_CARD_ROW = ("Evaluation", "DeepSeek-V4.1-Flash model card comparison ta
 SCORES = (
     # OpenAI
     _score(
+        "gpt-6-3-astra", "gpqa-diamond", 96.6, OPENAI_GPT_63_SYSTEM_CARD,
+        ("Tools", "No tools"),
+        ("Evaluation", "System card Table 2; 4-choice, 198 questions"),
+    ),
+    _score(
+        "gpt-6-3-astra", "sec-bench-pro", 89.89, OPENAI_GPT_63_SYSTEM_CARD,
+        ("Effort", "Best observed across production reasoning efforts and Persistent mode"),
+        ("Evaluation", "System card Table 4; vulnerability reproduction pass@1"),
+    ),
+    _score(
+        "gpt-6-3-astra", "terminal-bench-4-1", 67.3, OPENAI_GPT_63_ASTRA,
+        ("Evaluation", "OpenAI launch table; effort setting not stated"),
+    ),
+    _score(
+        "gpt-6-3-astra", "frontiercode-2-0", 48.4, OPENAI_GPT_63_ASTRA,
+        ("Evaluation", "OpenAI launch table (FrontierCode-AA 2.0); effort not stated"),
+    ),
+    _score(
+        "gpt-6-3-astra", "terminal-bench-science-0-1", 78.9, OPENAI_GPT_63_ASTRA,
+        ("Evaluation", "OpenAI launch table; effort setting not stated"),
+    ),
+    _score(
+        "gpt-6-3-astra", "vals-index", 71.7, OPENAI_GPT_63_ASTRA,
+        ("Evaluation", "OpenAI launch table (Vals Index v2.3); Vals leaderboard lists 71.74%"),
+    ),
+    _score(
+        "gpt-6-3-astra", "aa-intelligence-index", 64.0, OPENAI_GPT_63_ASTRA,
+        ("Evaluation", "OpenAI launch table (AA Intelligence Index v5.0.2, run by Artificial Analysis)"),
+    ),
+    _score(
+        "gpt-6-3-astra", "vals-code-migration", 89.6, OPENAI_GPT_63_ASTRA,
+        ("Evaluation", "OpenAI launch table (Vals Code Migration v1.1)"),
+    ),
+    _score(
         "gpt-6-2-astra", "gpqa-diamond", 97.0, OPENAI_GPT_62_SYSTEM_CARD,
         ("Tools", "No tools"),
         ("Evaluation", "4-choice, 198 questions; reasoning effort not stated"),
@@ -3142,7 +3446,90 @@ SCORES = (
         ("Reasoning effort", "max"),
         ("Evaluation", "OpenAI release table; harness not further disclosed"),
     ),
+    # Google
+    _score(
+        "gemini-helium", "terminal-bench-4-1", 60.0, GOOGLE_GEMINI_HELIUM,
+        ("Evaluation", "Cheating-adjusted accuracy; Google model card; harness and thinking level not stated"),
+    ),
+    _score(
+        "gemini-helium", "terminal-bench-science-0-1", 61.0, GOOGLE_GEMINI_HELIUM,
+        ("Harness", "Native harness"),
+        ("Evaluation", "Google model card; thinking level not stated"),
+    ),
     # Meta
+    _score(
+        "muse-ember-1-1", "terminal-bench-4-1", 54.0, META_MUSE_EMBER_11,
+        ("Reasoning effort", "max"),
+        ("Evaluation", "Meta evaluation table (Terminal-Bench 4.1-AA)"),
+    ),
+    _score(
+        "muse-ember-1-1", "frontiercode-2-0", 29.7, META_MUSE_EMBER_11,
+        ("Reasoning effort", "max"),
+        ("Evaluation", "Meta evaluation table (FrontierCode 2.0.1-AA, run by Artificial Analysis)"),
+    ),
+    _score(
+        "muse-ember-1-1", "osworld-2-1", 75.7, META_MUSE_EMBER_11,
+        ("Reasoning effort", "max"),
+        ("Scoring", "Partial credit (binary 39.1)"),
+    ),
+    _score(
+        "muse-ember-1-1", "vals-index", 61.7, META_MUSE_EMBER_11,
+        ("Reasoning effort", "max"),
+        ("Evaluation", "Meta evaluation table (Vals Index)"),
+    ),
+    _score(
+        "muse-ember-1-1", "aa-intelligence-index", 41, META_MUSE_EMBER_11,
+        ("Reasoning effort", "max"),
+        ("Evaluation", "Meta evaluation table (Artificial Analysis Index; v5.0.2 per chart caption)"),
+    ),
+    _score(
+        "muse-glimmer-1-5", "aa-intelligence-index", 34, META_MUSE_GLIMMER_15_CARD,
+        ("Reasoning effort", "xhigh"),
+        ("Evaluation", "Meta model card (Artificial Analysis Intelligence Index v5.0.2, run by Artificial Analysis)"),
+    ),
+    _score(
+        "muse-glimmer-1-5", "deep-swe-1-1", 74.1, META_MUSE_GLIMMER_15_CARD,
+        ("Reasoning effort", "xhigh"),
+        ("Harness", "mini-swe-agent v2"),
+        ("Evaluation", "Meta model card"),
+    ),
+    _score(
+        "muse-glimmer-1-5", "frontiercode-2-0", 26.2, META_MUSE_GLIMMER_15_CARD,
+        ("Reasoning effort", "xhigh"),
+        ("Evaluation", "Meta model card (FrontierCode-AA 2.0, run by Artificial Analysis)"),
+    ),
+    _score(
+        "muse-glimmer-1-5", "terminal-bench-4-1", 34.9, META_MUSE_GLIMMER_15_CARD,
+        ("Reasoning effort", "xhigh"),
+        ("Evaluation", "Meta model card (Terminal-Bench 4.1-AA, run by Artificial Analysis)"),
+    ),
+    _score(
+        "muse-glimmer-1-5", "terminal-bench-science-0-1", 18.1, META_MUSE_GLIMMER_15_CARD,
+        ("Reasoning effort", "xhigh"),
+        ("Evaluation", "Meta model card (Terminal-Bench-Science 0.1-AA, run by Artificial Analysis)"),
+    ),
+    _score(
+        "muse-glimmer-1-5", "osworld-2-1", 32.1, META_MUSE_GLIMMER_15_CARD,
+        ("Reasoning effort", "xhigh"),
+        ("Evaluation", "Meta model card; scoring variant not stated"),
+    ),
+    _score(
+        "muse-glimmer-1-5", "mmmu-pro", 80, META_MUSE_GLIMMER_15_CARD,
+        ("Reasoning effort", "xhigh"),
+        ("Evaluation", "Meta model card; tools setting not stated"),
+    ),
+    _score(
+        "muse-glimmer-1-5", "chartography", 29.8, META_MUSE_GLIMMER_15_CARD,
+        ("Tools", "No tools"),
+        ("Reasoning effort", "xhigh"),
+        ("Evaluation", "Meta model card (Chartography, original setup)"),
+    ),
+    _score(
+        "muse-glimmer-1-5", "chartography-tools", 78.0, META_MUSE_GLIMMER_15_CARD,
+        ("Tools", "Python"),
+        ("Reasoning effort", "xhigh"),
+        ("Evaluation", "Meta model card (Chartography, with Python)"),
+    ),
     _score(
         "muse-wonder", "deep-swe-1-1", 78.8, META_MUSE_WONDER,
         ("Reasoning effort", "max"),
@@ -3212,6 +3599,21 @@ SCORES = (
         ("Harness", "Best of Claude Code and mini-SWE-agent"),
     ),
     # DeepSeek
+    _score(
+        "deepseek-v4-1-flash", "terminal-bench-4-1", 61.1, DEEPSEEK_V41_FLASH_1214_CARD,
+        ("Model", "Snapshot DeepSeek-V4.1-Flash-1214"),
+        ("Evaluation", "Official model card; Claude Code harness"),
+    ),
+    _score(
+        "deepseek-v4-1-flash", "terminal-bench-science-0-1", 46.5, DEEPSEEK_V41_FLASH_1214_CARD,
+        ("Model", "Snapshot DeepSeek-V4.1-Flash-1214"),
+        ("Evaluation", "Official model card"),
+    ),
+    _score(
+        "deepseek-v4-1-flash", "osworld-2-1", 83.3, DEEPSEEK_V41_FLASH_1214_CARD,
+        ("Model", "Snapshot DeepSeek-V4.1-Flash-1214"),
+        ("Evaluation", "Official model card; 82-task offline subset"),
+    ),
     _score(
         "deepseek-v4-pro", "gpqa-diamond", 92.4, DEEPSEEK_V41_FLASH_CARD,
         DEEPSEEK_CARD_ROW,
@@ -4069,8 +4471,10 @@ SCORES = (
 
 
 # Current records keep their own verified dates; the catalog date also covers
-# the latest history stage.
-CATALOG_VERIFIED_AT = max((LAST_VERIFIED_AT, *history.STAGE_DATES))
+# the latest history stage and the December update passes.
+CATALOG_VERIFIED_AT = max(
+    (LAST_VERIFIED_AT, DECEMBER_UPDATE_AT, LATE_DECEMBER_UPDATE_AT, *history.STAGE_DATES)
+)
 
 CATALOG = ModelBenchmarkCatalog(
     catalog_version=CATALOG_VERIFIED_AT.isoformat(),
