@@ -16,6 +16,7 @@
     .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
     .card { border: 1px solid #e4e7ec; border-radius: 10px; padding: 16px; }
     .value { display: block; margin-top: 8px; font-size: 24px; font-weight: 700; }
+    .line { display: block; margin-top: 4px; }
     svg { width: 100%; height: auto; }
     .bar-label { font-size: 12px; fill: #344054; }
     .bar-value { font-size: 12px; fill: #101828; font-weight: 700; }
@@ -33,33 +34,38 @@
 <main>
   <header>
     <h1>{{ run.name }}</h1>
-    <div class="muted">{{ run.mode }} mode · {{ run.status }} · {{ run.progress_done }}/{{ run.progress_total }} rows</div>
+    <div class="muted">{{ mode_label }} · {{ run.status }} · {{ run.progress_done }}/{{ run.progress_total }} rows</div>
   </header>
 
   <section>
     <h2>Metric summary</h2>
     <div class="cards">
       {% for item in summaries %}
+      {% set direction = directions.get(item.metric_key) %}
       <article class="card">
-        <strong>{{ item.metric_key }}</strong>
-        <span class="value">{{ "%.3f"|format(item.mean) }}</span>
-        <span class="muted">Pass rate: {% if item.pass_rate is not none %}{{ "%.1f%%"|format(item.pass_rate * 100) }}{% else %}n/a{% endif %}</span>
+        <strong>{{ labels.get(item.metric_key, item.metric_key) }}</strong>
+        <span class="value">{% if item.mean is not none %}{{ "%.3f"|format(item.mean) }}{% else %}—{% endif %}</span>
+        <span class="muted line">{% if item.p50 is not none %}Mean · median {{ "%.3f"|format(item.p50) }}{% else %}No scored rows{% endif %}</span>
+        <span class="muted line">Pass rate: {% if item.pass_rate is not none %}{{ "%.1f%%"|format(item.pass_rate * 100) }}{% elif item.threshold is none %}n/a (no threshold){% else %}n/a (nothing scored){% endif %}{% if item.threshold is not none %} · passes at {% if direction == "lower_is_better" %}≤ {% elif direction == "higher_is_better" %}≥ {% endif %}{{ "%g"|format(item.threshold) }}{% endif %}</span>
+        {% if item.scored_count is not none %}<span class="muted line">{{ item.scored_count }} scored · {{ item.errored_count }} errored</span>{% endif %}
+        <span class="muted line">{% if direction == "lower_is_better" %}Lower is better{% elif direction == "higher_is_better" %}Higher is better{% else %}Direction unavailable{% endif %}</span>
       </article>
       {% else %}
-      <p class="muted">No successful metric scores.</p>
+      <p class="muted">No metric summaries.</p>
       {% endfor %}
     </div>
   </section>
 
   {% if chart %}
   <section>
-    <h2>Mean scores</h2>
-    <svg viewBox="0 0 800 {{ chart|length * 46 + 12 }}" role="img" aria-label="Mean metric scores">
+    <h2>Comparable quality (higher is better)</h2>
+    {% if chart|selectattr("inverted")|list %}<p class="muted">Lower-is-better metrics are drawn as 1 − mean and marked “inverted”; their cards show the raw mean.</p>{% endif %}
+    <svg viewBox="0 0 800 {{ chart|length * 46 + 12 }}" role="img" aria-label="Mean metric scores on a higher-is-better scale">
       {% for item in chart %}
-      <text class="bar-label" x="0" y="{{ loop.index0 * 46 + 18 }}">{{ item.key }}</text>
+      <text class="bar-label" x="0" y="{{ loop.index0 * 46 + 18 }}">{{ item.label }}</text>
       <rect x="220" y="{{ loop.index0 * 46 + 3 }}" width="500" height="24" rx="5" fill="#edf1f7"/>
       <rect x="220" y="{{ loop.index0 * 46 + 3 }}" width="{{ item.width * 5 }}" height="24" rx="5" fill="#635bff"/>
-      <text class="bar-value" x="730" y="{{ loop.index0 * 46 + 20 }}">{{ "%.3f"|format(item.mean) }}</text>
+      <text class="bar-value" x="730" y="{{ loop.index0 * 46 + 20 }}">{{ "%.3f"|format(item.quality) }}</text>
       {% endfor %}
     </svg>
   </section>
@@ -71,19 +77,19 @@
       <thead>
         <tr>
           <th>#</th><th>Input</th><th>Expected</th><th>Actual</th>
-          {% for key in metric_keys %}<th>{{ key }}</th>{% endfor %}
-          <th>Latency</th><th>Error</th>
+          {% for key in metric_keys %}<th>{{ labels[key] }}</th>{% endfor %}
+          <th>{{ latency_label }}</th><th>Error</th>
         </tr>
       </thead>
       <tbody>
         {% for row in results %}
         <tr>
-          <td>{{ row.row_index }}</td>
+          <td>{{ row.row_index + 1 }}</td>
           <td>{{ row.input }}</td>
           <td>{{ row.expected or "" }}</td>
           <td>
             {{ row.actual or "" }}
-            {% if row.contexts %}<details><summary>Contexts</summary><pre>{{ row.contexts|tojson(indent=2) }}</pre></details>{% endif %}
+            {% if row.contexts %}<details><summary>Contexts</summary><pre>{{ row.contexts|pretty_json }}</pre></details>{% endif %}
             {% set detail = detail_views.get(row.id) %}
             {% if detail.trusted_context is not none or detail.agent_trace is not none or detail.tools_called is not none or detail.expected_tools is not none or detail.turns is not none or detail.chatbot_role is not none or detail.conversation_context is not none or detail.mcp_events is not none or detail.input_blocks is not none or detail.output_blocks is not none or detail.other_details is not none or row.usage is not none or row.estimated_cost is not none %}
             <details>
@@ -94,37 +100,37 @@
 {% endif %}{% endfor %}</pre>
               {% endif %}
               {% if detail.input_blocks is not none %}
-              <strong>Input blocks</strong><pre>{{ detail.input_blocks|tojson(indent=2) }}</pre>
+              <strong>Input blocks</strong><pre>{{ detail.input_blocks|pretty_json }}</pre>
               {% endif %}
               {% if detail.output_blocks is not none %}
-              <strong>Output blocks</strong><pre>{{ detail.output_blocks|tojson(indent=2) }}</pre>
+              <strong>Output blocks</strong><pre>{{ detail.output_blocks|pretty_json }}</pre>
               {% endif %}
               {% if detail.agent_trace is not none %}
-              <strong>Agent trace</strong><pre>{{ detail.agent_trace|tojson(indent=2) }}</pre>
+              <strong>Agent trace</strong><pre>{{ detail.agent_trace|pretty_json }}</pre>
               {% endif %}
               {% if detail.tools_called is not none %}
-              <strong>Tools called</strong><pre>{{ detail.tools_called|tojson(indent=2) }}</pre>
+              <strong>Tools called</strong><pre>{{ detail.tools_called|pretty_json }}</pre>
               {% endif %}
               {% if detail.expected_tools is not none %}
-              <strong>Expected tools</strong><pre>{{ detail.expected_tools|tojson(indent=2) }}</pre>
+              <strong>Expected tools</strong><pre>{{ detail.expected_tools|pretty_json }}</pre>
               {% endif %}
               {% if detail.turns is not none %}
-              <strong>Turns</strong><pre>{{ detail.turns|tojson(indent=2) }}</pre>
+              <strong>Turns</strong><pre>{{ detail.turns|pretty_json }}</pre>
               {% endif %}
               {% if detail.chatbot_role is not none %}
               <strong>Chatbot role</strong><pre>{{ detail.chatbot_role }}</pre>
               {% endif %}
               {% if detail.conversation_context is not none %}
-              <strong>Conversation context</strong><pre>{{ detail.conversation_context|tojson(indent=2) }}</pre>
+              <strong>Conversation context</strong><pre>{{ detail.conversation_context|pretty_json }}</pre>
               {% endif %}
               {% if detail.mcp_events is not none %}
-              <strong>MCP events</strong><pre>{{ detail.mcp_events|tojson(indent=2) }}</pre>
+              <strong>MCP events</strong><pre>{{ detail.mcp_events|pretty_json }}</pre>
               {% endif %}
               {% if detail.other_details is not none %}
-              <strong>Details</strong><pre>{{ detail.other_details|tojson(indent=2) }}</pre>
+              <strong>Details</strong><pre>{{ detail.other_details|pretty_json }}</pre>
               {% endif %}
               {% if row.usage is not none %}
-              <strong>Usage</strong><pre>{{ row.usage|tojson(indent=2) }}</pre>
+              <strong>Usage</strong><pre>{{ row.usage|pretty_json }}</pre>
               {% endif %}
               {% if row.estimated_cost is not none %}
               <strong>Estimated cost</strong><pre>${{ "%.6f"|format(row.estimated_cost) }}</pre>

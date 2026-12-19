@@ -322,7 +322,7 @@ SCORES: tuple[BenchmarkScore, ...] = (
         ("Tools", "No tools"), ("Also reported", "98.8 (with Python)"),
     ),
     _score("grok-4-0709", "browsecomp", 43.0, GROK4_FAST, ("Table", "Search and browsing benchmarks (pass@1)")),
-    _score("grok-4-0709", "simpleqa", 94.0, GROK4_FAST, ("Table", "Search and browsing benchmarks (pass@1)")),
+    _score("grok-4-0709", "simpleqa-tools", 94.0, GROK4_FAST, ("Table", "Search and browsing benchmarks (pass@1)")),
     # Grok Code Fast 1
     _score(
         "grok-code-fast-1", "swe-bench-verified", 70.8, GROK_CODE_FAST_1,
@@ -334,7 +334,7 @@ SCORES: tuple[BenchmarkScore, ...] = (
     _score("grok-4-fast", "hle", 20.0, GROK4_FAST, ("Metric", "pass@1"), ("Tools", "No tools")),
     _score("grok-4-fast", "livecodebench", 80.0, GROK4_FAST, ("Metric", "pass@1"), ("Problems", "LiveCodeBench Jan–May")),
     _score("grok-4-fast", "browsecomp", 44.9, GROK4_FAST, ("Table", "Search and browsing benchmarks (pass@1)")),
-    _score("grok-4-fast", "simpleqa", 95.0, GROK4_FAST, ("Table", "Search and browsing benchmarks (pass@1)")),
+    _score("grok-4-fast", "simpleqa-tools", 95.0, GROK4_FAST, ("Table", "Search and browsing benchmarks (pass@1)")),
 )
 
 BENCHMARKS = ()

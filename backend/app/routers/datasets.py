@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import storage
-from app.config import settings
+from app.config import mib, settings
 from app.datasets import parse_dataset
 from app.deps import get_db, get_workspace
 from app.models import Dataset, GenerationJob, OutboxEvent, Run, Workspace
@@ -96,7 +96,10 @@ def upload_dataset(
         raise HTTPException(status_code=422, detail="File must be CSV, JSON, or JSONL")
     data = file.file.read(settings.max_upload_bytes + 1)
     if len(data) > settings.max_upload_bytes:
-        raise HTTPException(status_code=413, detail="Dataset file is too large")
+        raise HTTPException(
+            status_code=413,
+            detail=f"Dataset file is larger than the {mib(settings.max_upload_bytes)} limit",
+        )
     try:
         rows = parse_dataset(data, format, settings.max_dataset_rows)
     except ValueError as exc:
@@ -175,11 +178,12 @@ def delete_dataset(
     db: Session = Depends(get_db),
 ) -> Response:
     row = _get_dataset(dataset_id, ws.id, db)
-    in_use = "Dataset is used by {} run{}. Delete those runs first."
+    in_use = "Dataset is used by {} run{}. Delete {} on the Runs page first."
     runs = db.query(Run).filter_by(workspace_id=ws.id, dataset_id=row.id).count()
     if runs:
         raise HTTPException(
-            status_code=409, detail=in_use.format(runs, "" if runs == 1 else "s")
+            status_code=409,
+            detail=in_use.format(runs, *(("", "it") if runs == 1 else ("s", "them"))),
         )
     key = row.storage_path
     event = OutboxEvent(
@@ -202,7 +206,8 @@ def delete_dataset(
         # A run was created between the check and the delete.
         db.rollback()
         raise HTTPException(
-            status_code=409, detail="Dataset is used by a run. Delete those runs first."
+            status_code=409,
+            detail="Dataset is used by a run. Delete it on the Runs page first.",
         ) from exc
     except Exception:
         db.rollback()

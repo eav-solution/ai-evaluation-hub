@@ -136,9 +136,9 @@ describe("ModelBenchmarkDetails", () => {
     openerB.focus();
     view.rerender(<ModelBenchmarkDetails selection={selectionB} onClose={onClose} />);
 
-    const panel = screen.getByRole("dialog", {name: "Benchmark details"});
-    expect(screen.getByRole("heading", {name: "Benchmark details"})).toHaveFocus();
-    fireEvent.click(within(panel).getByRole("button", {name: "Close benchmark details"}));
+    const panel = screen.getByRole("dialog", {name: "Model details"});
+    expect(screen.getByRole("heading", {name: "Model details"})).toHaveFocus();
+    fireEvent.click(within(panel).getByRole("button", {name: "Close model details"}));
     expect(onClose).toHaveBeenCalledOnce();
     expect(openerB).toHaveFocus();
     openerA.remove();
@@ -193,7 +193,7 @@ describe("ModelBenchmarkDetails", () => {
     const selection: DetailSelection = {kind: "model", model, provider};
     render(<ModelBenchmarkDetails selection={selection} onClose={vi.fn()} />);
 
-    const panel = screen.getByRole("dialog", {name: "Benchmark details"});
+    const panel = screen.getByRole("dialog", {name: "Model details"});
     expect(within(panel).getAllByText(model.release_date).length).toBeGreaterThan(0);
     expect(within(panel).getByText("1,000,000 tokens")).toBeInTheDocument();
     expect(within(panel).getByText("Text, Image")).toBeInTheDocument();
@@ -203,5 +203,11 @@ describe("ModelBenchmarkDetails", () => {
     expect(within(panel).getByText("Standard direct API price per 1 million tokens")).toBeInTheDocument();
     expect(within(panel).getAllByText("$2.50 / 1M tokens")).toHaveLength(3);
     expect(within(panel).getAllByRole("link", {name: model.pricing.source.title})[0]).toHaveAttribute("href", model.pricing.source.url);
+  });
+
+  it("states the pricing status once for a model without price bands", () => {
+    render(<ModelBenchmarkDetails selection={{kind: "model", model: catalog.models[1], provider}} onClose={vi.fn()} />);
+    const panel = screen.getByRole("dialog", {name: "Model details"});
+    expect(within(panel).getAllByText("Not reported")).toHaveLength(1);
   });
 });

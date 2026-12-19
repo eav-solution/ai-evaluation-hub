@@ -18,7 +18,7 @@ import {
   blendedPrice,
   rankRows,
   releaseYear,
-  sortByReleaseDateDesc,
+  selectModelSet,
   TIERS,
   type BenchmarkDefinition,
   type BenchmarkView,
@@ -42,7 +42,6 @@ export function ModelBenchmarkCatalog(): ReactNode {
   const [error, setError] = useState("");
   const [view, setView] = useState<BenchmarkView>("text_code");
   const [filters, setFilters] = useState<ModelFilters>(initialFilters);
-  // "current" = current models only, "all" = current + older, a year = current + older models released that year.
   const [modelSet, setModelSet] = useState("current");
   const [infoBenchmark, setInfoBenchmark] = useState<BenchmarkDefinition | null>(null);
   const [detailSelection, setDetailSelection] = useState<DetailSelection | null>(null);
@@ -60,7 +59,7 @@ export function ModelBenchmarkCatalog(): ReactNode {
       if (mountedRef.current) setCatalog(nextCatalog);
     } catch (reason) {
       if (mountedRef.current) {
-        setError(reason instanceof Error ? reason.message : "Could not load model benchmarks");
+        setError(reason instanceof Error ? reason.message : "Could not load public benchmarks");
       }
     } finally {
       if (mountedRef.current) setLoading(false);
@@ -78,22 +77,12 @@ export function ModelBenchmarkCatalog(): ReactNode {
     };
   }, [loadCatalog]);
 
-  const models = useMemo(() => {
-    if (!catalog) return {current: [], older: [], olderGroups: [], selection: modelSet, included: []};
+  const models = useMemo(
+    () => selectModelSet(catalog ? filterModels(catalog.models, filters) : [], modelSet),
+    [catalog, filters, modelSet],
+  );
 
-    const filtered = filterModels(catalog.models, filters);
-    const current = filtered.filter((model) => !isArchived(model));
-    const older = sortByReleaseDateDesc(filtered.filter(isArchived));
-    const olderGroups = groupByReleaseYear(older);
-    // A year the other filters emptied falls back to the newest year still listed.
-    const selection = modelSet === "current" || modelSet === "all" || olderGroups.some((group) => group.year === modelSet)
-      ? modelSet
-      : olderGroups[0]?.year ?? "current";
-    const shownOlder = selection === "current" ? [] : selection === "all" ? older : older.filter((model) => releaseYear(model) === selection);
-    return {current, older, olderGroups, selection, included: [...current, ...shownOlder]};
-  }, [catalog, filters, modelSet]);
-
-  if (loading) return <p className="notice">Loading model benchmarks…</p>;
+  if (loading) return <p className="notice">Loading public benchmarks…</p>;
 
   if (error) {
     return (

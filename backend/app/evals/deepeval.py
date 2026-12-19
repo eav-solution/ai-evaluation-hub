@@ -35,6 +35,7 @@ _TURN_TOOL_METRICS = {
 _MCP_CONVERSATION_METRICS = {"mcp_task_completion", "multi_turn_mcp_use"}
 # Scored without a judge model: built with no judge client at all.
 DETERMINISTIC_METRICS = {
+    "json_correctness",
     "tool_correctness",
     "agent_loop_detection",
     "exact_match",
@@ -51,7 +52,6 @@ _EXCHANGE_METRICS = {
     "goal_accuracy",
     "turn_contextual_precision",
     "turn_contextual_recall",
-    "conversation_tool_correctness",
     "mcp_task_completion",
     "multi_turn_mcp_use",
 }
@@ -181,7 +181,9 @@ def _make_metric(name: str, judge: JudgeConfig | None, config: dict | None):
         judge_model = deepeval_llm(judge)
     threshold = options.get("threshold", 0.5)
     if name in _INVERTED_METRICS:
-        threshold = 1 - threshold
+        # Rounded: 1 - 0.7 is 0.30000000000000004, which would fail a row
+        # scored exactly at the threshold.
+        threshold = round(1 - threshold, 9)
     common = {
         "threshold": threshold,
         "model": judge_model,
@@ -222,9 +224,11 @@ def _make_metric(name: str, judge: JudgeConfig | None, config: dict | None):
             prompt_instructions=options["prompt_instructions"],
             **reasoned,
         ),
+        # Scored in code; deterministic mode also writes the reason in code
+        # (the validation error) instead of a paid judge call per invalid row.
         "json_correctness": lambda: JsonCorrectnessMetric(
             expected_schema=model_from_object_schema(options["expected_schema"]),
-            **reasoned,
+            **{**reasoned, "eval_mode": "deterministic"},
         ),
         "toxicity": lambda: ToxicityMetric(**reasoned),
         "pii_leakage": lambda: PIILeakageMetric(**reasoned),
@@ -261,7 +265,7 @@ def _make_metric(name: str, judge: JudgeConfig | None, config: dict | None):
             strict_mode=options.get("strict_mode", False),
         ),
         "agent_loop_detection": lambda: AgentLoopDetectionMetric(
-            threshold=options.get("threshold", 0.5),
+            threshold=options.get("threshold", 0.9),
             repetition_threshold=options.get("repetition_threshold", 3),
             similarity_threshold=options.get("similarity_threshold", 0.85),
             check_tool_repetition=options.get("check_tool_repetition", True),
@@ -366,9 +370,15 @@ def _deepeval_tool_call(tool: ToolCall, mcp: bool = False):
     )
 
 
+# Loop Detection only checks events typed exactly "tool" (repetition) and
+# "llm" (stagnation); accept the common spellings of those two.
+_EVENT_TYPE_ALIASES = {"tool_call": "tool", "function_call": "tool", "llm_call": "llm"}
+
+
 def _trace_event(event: AgentTraceEvent) -> dict[str, Any]:
+    event_type = event.type.strip().lower()
     return {
-        "type": event.type,
+        "type": _EVENT_TYPE_ALIASES.get(event_type, event_type),
         "name": event.name,
         "input": event.input,
         "output": event.output,
@@ -600,6 +610,16 @@ def _release_marker_images(image_ids: list[str]) -> None:
         _MLLM_IMAGE_REGISTRY.pop(image_id, None)
 
 
+# Upstream refuses an empty input or answer, but these metrics can score it:
+# an empty answer is simply not the expected one (Exact Match strips both
+# sides), and Loop Detection reads only the trace. A space passes the check.
+_SCORES_EMPTY_TEXT = {"exact_match", "agent_loop_detection"}
+
+
+def _text(value: str, name: str) -> str:
+    return (value or " ") if name in _SCORES_EMPTY_TEXT else value
+
+
 def _test_case(row: EvaluationSample, name: str):
     from deepeval.test_case import LLMTestCase
 
@@ -647,11 +667,9 @@ def _test_case(row: EvaluationSample, name: str):
     if isinstance(row, AgentTraceSample):
         if name == "argument_correctness" and not row.tools_called:
             raise ValueError("Argument correctness needs at least one called tool")
-        if name == "tool_permission" and not row.tools_called:
-            raise ValueError("Tool permission needs at least one called tool")
         test_case = LLMTestCase(
-            input=row.input,
-            actual_output=row.actual_output,
+            input=_text(row.input, name),
+            actual_output=_text(row.actual_output, name),
             tools_called=[_deepeval_tool_call(tool) for tool in row.tools_called or []],
             expected_tools=[
                 _deepeval_tool_call(tool) for tool in row.expected_tools or []
@@ -662,11 +680,11 @@ def _test_case(row: EvaluationSample, name: str):
         test_case._trace_dict = _trace_dict(row)
         return test_case
 
-    if name == "exact_match" and not row.expected_output:
+    if name == "exact_match" and not (row.expected_output or "").strip():
         raise ValueError("Exact match needs an expected output")
     return LLMTestCase(
-        input=row.input,
-        actual_output=row.actual_output,
+        input=_text(row.input, name),
+        actual_output=_text(row.actual_output, name),
         expected_output=row.expected_output,
         context=(
             row.context or row.retrieval_contexts

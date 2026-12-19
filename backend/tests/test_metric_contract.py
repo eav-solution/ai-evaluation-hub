@@ -82,7 +82,7 @@ def test_adapter_rejects_unknown_or_invalid_config():
 
     adapter = METRICS["deepeval.geval"]
     assert adapter.category == "general"
-    assert adapter.family == "text_safety"
+    assert adapter.family == "text_quality"
     with pytest.raises(ValidationError):
         adapter.validate_config({"threshold": 2})
     with pytest.raises(ValidationError):
@@ -118,13 +118,13 @@ def test_current_metric_capability_metadata_matches_the_approved_catalog():
         "deepeval.answer_relevancy": ("rag", "generation"),
         "deepeval.faithfulness": ("rag", "generation"),
         "deepeval.contextual_relevancy": ("rag", "retrieval"),
-        "deepeval.hallucination": ("general", "text_safety"),
-        "deepeval.prompt_alignment": ("general", "text_safety"),
+        "deepeval.hallucination": ("general", "text_quality"),
+        "deepeval.prompt_alignment": ("general", "text_quality"),
         "deepeval.json_correctness": ("general", "structured"),
         "deepeval.toxicity": ("general", "text_safety"),
         "deepeval.pii_leakage": ("general", "text_safety"),
         "deepeval.bias": ("general", "text_safety"),
-        "deepeval.geval": ("general", "text_safety"),
+        "deepeval.geval": ("general", "text_quality"),
         "deepeval.task_completion": ("agentic", "trace"),
         "deepeval.agent_loop_detection": ("agentic", "trace"),
         "deepeval.tool_correctness": ("agentic", "tools"),
@@ -177,7 +177,7 @@ def test_catalog_exposes_dynamic_requirements_and_legacy_aliases():
     }
     assert METRICS["deepeval.hallucination"].catalog_entry()[
         "requirement_aliases"
-    ] == {"context": ["contexts"]}
+    ] == {"context": ["contexts", "retrieval_contexts"]}
 
 
 def test_agentic_adapters_publish_sample_requirements_and_resources():

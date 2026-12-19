@@ -38,6 +38,13 @@ export function SearchableSelect({
   const filtered = query
     ? options.filter((option) => option.toLowerCase().includes(query.toLowerCase()))
     : options;
+  // The list only suggests: any model ID the provider accepts can be typed in.
+  const typed = query.trim();
+  const choices = typed && !options.includes(typed) ? [...filtered, typed] : filtered;
+  const choose = (option: string) => {
+    onChange(option);
+    setOpen(false);
+  };
   return (
     <div className="searchable-select" ref={rootRef}>
       <button
@@ -61,43 +68,36 @@ export function SearchableSelect({
           role="searchbox"
           aria-label="Search models"
           value={query}
-          placeholder="Search models"
+          placeholder="Search or type a model ID"
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
             // Enter picks the first match instead of submitting the surrounding form.
             if (event.key !== "Enter") return;
             event.preventDefault();
-            if (filtered[0]) {
-              onChange(filtered[0]);
-              setOpen(false);
-            }
+            if (choices[0]) choose(choices[0]);
           }}
         />
-        {filtered.length > 0 ? (
+        {choices.length > 0 ? (
           <ul className="searchable-options" role="listbox">
-            {filtered.map((option) => (
+            {choices.map((option) => (
               <li
                 key={option}
                 role="option"
                 aria-selected={option === value}
                 tabIndex={0}
-                onClick={() => {
-                  onChange(option);
-                  setOpen(false);
-                }}
+                onClick={() => choose(option)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" || event.key === " ") {
                     event.preventDefault();
-                    onChange(option);
-                    setOpen(false);
+                    choose(option);
                   }
                 }}
               >
-                {option}
+                {option === typed && !filtered.includes(option) ? `Use “${option}”` : option}
               </li>
             ))}
           </ul>
-        ) : <p className="searchable-empty">No matching models</p>}
+        ) : <p className="searchable-empty">No suggestions; type a model ID</p>}
       </div>}
     </div>
   );

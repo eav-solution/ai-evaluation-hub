@@ -242,7 +242,9 @@ def test_delete_dataset_with_runs_returns_409(client, auth_headers, db, object_s
         f"/api/workspaces/{workspace.id}/datasets/{dataset.id}", headers=auth_headers
     )
     assert response.status_code == 409
-    assert response.json()["detail"] == "Dataset is used by 1 run. Delete those runs first."
+    assert response.json()["detail"] == (
+        "Dataset is used by 1 run. Delete it on the Runs page first."
+    )
     db.expire_all()
     assert db.get(Dataset, dataset.id) is not None
 
@@ -256,3 +258,20 @@ def test_upload_routes_run_off_the_event_loop():
     # while they parse, store and commit.
     assert not inspect.iscoroutinefunction(datasets.upload_dataset)
     assert not inspect.iscoroutinefunction(documents.upload_documents)
+
+
+def test_oversized_dataset_error_states_the_limit(
+    client, auth_headers, object_store, monkeypatch
+):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "max_upload_bytes", 2 * 1024 * 1024)
+    workspace_id = client.get("/api/workspaces", headers=auth_headers).json()[0]["id"]
+    response = client.post(
+        f"/api/workspaces/{workspace_id}/datasets",
+        data={"name": "Big"},
+        files={"file": ("big.csv", b"x" * (2 * 1024 * 1024 + 1), "text/csv")},
+        headers=auth_headers,
+    )
+    assert response.status_code == 413
+    assert response.json()["detail"] == "Dataset file is larger than the 2 MiB limit"

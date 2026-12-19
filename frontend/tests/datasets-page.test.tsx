@@ -197,7 +197,7 @@ describe("DatasetsPage", () => {
     render(<DatasetsPage />);
     const row = (await screen.findByText("RAG examples")).closest(".dataset-row") as HTMLElement;
 
-    await user.click(within(row).getByRole("button", {name: "Delete"}));
+    await user.click(within(row).getByRole("button", {name: "Delete RAG examples"}));
     expect(confirm).toHaveBeenCalledWith('Delete dataset "RAG examples"?');
     expect(mockedApi.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
 
@@ -205,14 +205,14 @@ describe("DatasetsPage", () => {
     const listing = mockedApi.getMockImplementation()!;
     mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
       if (init?.method === "DELETE") {
-        throw new Error("Dataset is used by 1 run. Delete those runs first.");
+        throw new Error("Dataset is used by 1 run. Delete it on the Runs page first.");
       }
       return listing(path, init);
     });
-    await user.click(within(row).getByRole("button", {name: "Delete"}));
+    await user.click(within(row).getByRole("button", {name: "Delete RAG examples"}));
 
     expect(
-      await screen.findByText("Dataset is used by 1 run. Delete those runs first."),
+      await screen.findByText("Dataset is used by 1 run. Delete it on the Runs page first."),
     ).toBeInTheDocument();
     expect(screen.getByText("RAG examples")).toBeInTheDocument();
     confirm.mockRestore();

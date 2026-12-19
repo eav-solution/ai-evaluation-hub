@@ -644,6 +644,7 @@ def test_create_endpoint_run_requires_config(client, auth_headers, db, monkeypat
     )
 
     assert response.status_code == 422
+    assert "endpoint_config" not in response.json()["detail"]
 
 
 def test_create_static_agent_loop_run_without_judge(
@@ -877,7 +878,7 @@ def test_create_endpoint_multimodal_run_is_rejected(
 
     assert response.status_code == 422
     assert response.json()["detail"] == (
-        "Multimodal runs support static datasets and ingestion"
+        "Multimodal metrics cannot call a live endpoint: use Dataset answers instead"
     )
 
 
@@ -996,7 +997,7 @@ def test_create_agent_run_rejects_missing_structured_mapping(
     )
 
     assert response.status_code == 422
-    assert "expected_tools" in response.json()["detail"]
+    assert "needs an expected_tools column" in response.json()["detail"]
 
 
 def test_create_tool_run_also_requires_the_agent_trace_sample_field(
@@ -1627,3 +1628,71 @@ def test_cancel_run_interrupts_in_flight_work(client, auth_headers, db):
         headers=auth_headers,
     ).json()["results"]
     assert [item["in_progress"] for item in results] == [False, False]
+
+
+def test_cancel_run_counts_stored_rows_and_summarizes_them(client, auth_headers, db):
+    from app.models import RunResult, RunSummary
+
+    workspace, dataset, _ = _ready_dataset(db)
+    run = _running_run(db, workspace, dataset)
+    run.progress_done = 1
+    db.add_all(
+        [
+            RunResult(
+                workspace_id=workspace.id,
+                run_id=run.id,
+                row_index=0,
+                input="scored",
+                scores={
+                    "deepeval.bias": {
+                        "score": 0.2,
+                        "reason": "ok",
+                        "passed": True,
+                        "error": None,
+                        "in_progress": False,
+                    }
+                },
+            ),
+            RunResult(
+                workspace_id=workspace.id,
+                run_id=run.id,
+                row_index=1,
+                input="scoring",
+                scores={
+                    "deepeval.bias": {
+                        "score": None,
+                        "reason": None,
+                        "passed": None,
+                        "error": None,
+                        "in_progress": True,
+                    }
+                },
+            ),
+        ]
+    )
+    db.commit()
+
+    response = client.post(
+        f"/api/workspaces/{workspace.id}/runs/{run.id}/cancel",
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    # The interrupted row is stored, so it counts as done and as errored.
+    assert body["progress_done"] == 2
+    assert body["summaries"] == [
+        {
+            "metric_key": "deepeval.bias",
+            "mean": 0.2,
+            "min": 0.2,
+            "max": 0.2,
+            "p50": 0.2,
+            "pass_rate": 1.0,
+            "threshold": 0.5,
+            "scored_count": 1,
+            "errored_count": 1,
+        }
+    ]
+    db.expire_all()
+    assert db.query(RunSummary).filter_by(run_id=run.id).count() == 1

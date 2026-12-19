@@ -628,8 +628,8 @@ SCORES: tuple[BenchmarkScore, ...] = (
         ("Harness", "Best internal performance (per the post's footnote)"),
     ),
     # Search previews: SimpleQA from the agent tools announcement
-    _score("gpt-4o-search-preview-2025-03-11", "simpleqa", 90.0, AGENT_TOOLS_POST, ("Tools", "Built-in web search")),
-    _score("gpt-4o-mini-search-preview-2025-03-11", "simpleqa", 88.0, AGENT_TOOLS_POST, ("Tools", "Built-in web search")),
+    _score("gpt-4o-search-preview-2025-03-11", "simpleqa-tools", 90.0, AGENT_TOOLS_POST, ("Tools", "Built-in web search")),
+    _score("gpt-4o-mini-search-preview-2025-03-11", "simpleqa-tools", 88.0, AGENT_TOOLS_POST, ("Tools", "Built-in web search")),
     # GPT-4.1 family
     *_gpt41(
         "gpt-4-1-2025-04-14",
@@ -661,11 +661,11 @@ SCORES: tuple[BenchmarkScore, ...] = (
     *_gpt5_table("gpt-4-1-nano-2025-04-14", {"mmmu-pro": 33.0}, ("Reasoning", "None (non-reasoning model)")),
     # o3 / o4-mini: launch post states AIME 2025 with tools; the rest from the GPT-5 developer table
     _score(
-        "o3-2025-04-16", "aime-2025", 98.4, O3_O4_POST, HIGH, ("Tools", "Python interpreter"),
+        "o3-2025-04-16", "aime-2025-tools", 98.4, O3_O4_POST, HIGH, ("Tools", "Python interpreter"),
         ("Sampling", "pass@1"), ("Also reported", "100% consensus@8"),
     ),
     _score(
-        "o4-mini-2025-04-16", "aime-2025", 99.5, O3_O4_POST, HIGH, ("Tools", "Python interpreter"),
+        "o4-mini-2025-04-16", "aime-2025-tools", 99.5, O3_O4_POST, HIGH, ("Tools", "Python interpreter"),
         ("Sampling", "pass@1"), ("Also reported", "100% consensus@8"),
     ),
     *_gpt5_table(

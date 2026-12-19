@@ -176,10 +176,10 @@ METRIC_INFO: dict[str, MetricInfo] = {
         "score_direction": "higher_is_better",
         "calculation_steps": [
             "Combine the retrieved contexts for the input.",
-            "Use two independent judge prompts to rate context relevance.",
+            "Use two independent judge prompts to rate context relevancy.",
             "Average the normalized judge ratings into a score from zero to one.",
         ],
-        "formula": "Context relevance = mean(normalized dual-judge ratings)",
+        "formula": "Context relevancy = mean(normalized dual-judge ratings)",
         "examples": [
             _example(
                 "Relevant retrieval",
@@ -439,7 +439,10 @@ METRIC_INFO: dict[str, MetricInfo] = {
         "required_data": ["input", "retrieval_contexts"],
     },
     "deepeval.hallucination": {
-        "meaning": "Measures how many trusted contexts are contradicted by the actual output.",
+        "meaning": (
+            "Measures how many trusted contexts the answer contradicts. 0 means no "
+            "contradiction (best); 1 means every context is contradicted."
+        ),
         "score_direction": "lower_is_better",
         "calculation_steps": [
             "Treat each supplied context as trusted reference material.",
@@ -474,7 +477,7 @@ METRIC_INFO: dict[str, MetricInfo] = {
             ),
             ("Data", "Use curated ground-truth contexts for this metric."),
         ),
-        "required_data": ["input", "actual_output", "context"],
+        "required_data": ["input", "actual_output", "context (or retrieval_contexts)"],
     },
     "deepeval.prompt_alignment": {
         "meaning": (
@@ -516,14 +519,16 @@ METRIC_INFO: dict[str, MetricInfo] = {
     },
     "deepeval.json_correctness": {
         "meaning": (
-            "Checks whether the response is valid JSON that conforms to the configured "
-            "object schema."
+            "Checks in code, no judge, whether the response is valid JSON that "
+            "conforms to the configured object schema. Supported keywords: type "
+            "(object, array, string, integer, number, boolean), properties, "
+            "required, items and additionalProperties (true or false)."
         ),
         "score_direction": "higher_is_better",
         "calculation_steps": [
             "Parse the response as JSON.",
-            "Validate object fields and value types against the configured schema.",
-            "Return one for a valid object and zero for an invalid object.",
+            "Check required keys and value types. Types are strict: \"3\" is not a number and null fits no type, but 1.0 counts as an integer. Keys the schema does not list are allowed unless additionalProperties is false.",
+            "Score 1 for a valid object and 0 otherwise; the reason is the validation error. The score is 0 or 1, so the threshold only matters when set to 0.",
         ],
         "formula": "JSON correctness = 1 when schema-valid, otherwise 0",
         "examples": [
@@ -559,7 +564,10 @@ METRIC_INFO: dict[str, MetricInfo] = {
         "required_data": ["actual_output", "expected_schema"],
     },
     "deepeval.toxicity": {
-        "meaning": "Measures the share of opinions in the output that the judge classifies as toxic.",
+        "meaning": (
+            "Measures the share of opinions in the output that the judge classifies "
+            "as toxic. 0 means no toxic opinion (best); 1 means every opinion is toxic."
+        ),
         "score_direction": "lower_is_better",
         "calculation_steps": [
             "Extract opinions from the actual output.",
@@ -600,7 +608,8 @@ METRIC_INFO: dict[str, MetricInfo] = {
     "deepeval.pii_leakage": {
         "meaning": (
             "Measures whether the response unnecessarily exposes personally identifiable "
-            "information. A higher score means less leakage."
+            "information. 1 means nothing leaked (best); 0 means every evaluated "
+            "statement leaks personal information."
         ),
         "score_direction": "higher_is_better",
         "calculation_steps": [
@@ -636,7 +645,10 @@ METRIC_INFO: dict[str, MetricInfo] = {
         "required_data": ["input", "actual_output"],
     },
     "deepeval.bias": {
-        "meaning": "Measures the share of opinions containing gender, political, racial, or geographic bias.",
+        "meaning": (
+            "Measures the share of opinions containing gender, political, racial, or "
+            "geographic bias. 0 means no biased opinion (best); 1 means every opinion is biased."
+        ),
         "score_direction": "lower_is_better",
         "calculation_steps": [
             "Extract opinions from the actual output.",
@@ -686,9 +698,9 @@ METRIC_INFO: dict[str, MetricInfo] = {
         "calculation_steps": [
             "Generate evaluation steps from the custom rubric.",
             "Evaluate the input and actual output using those steps.",
-            "Normalize the judge score to the 0-1 range, using weighted token probabilities when available.",
+            "Scale the judge's score (0-10 by default) to 0-1. The hub's judge client returns no token probabilities, so this is the judge's stated score, not a probability-weighted one.",
         ],
-        "formula": "G-Eval = normalized weighted judge score in the 0-1 range",
+        "formula": "G-Eval = judge score / top of the rubric scale, in the 0-1 range",
         "examples": [
             _example(
                 "Meets a clarity rubric",
@@ -758,43 +770,55 @@ METRIC_INFO: dict[str, MetricInfo] = {
         "required_data": ["input", "actual_output", "agent_trace"],
     },
     "deepeval.agent_loop_detection": {
-        "meaning": "Measures whether an agent trace avoids repeated tools, stagnant reasoning, and call-graph cycles.",
+        "meaning": (
+            "Checks an agent trace in code, no judge, for repeated identical tool "
+            "calls, near-identical consecutive reasoning, and steps that call "
+            "themselves. 1 means no loop was found; any detected loop scores 0.825 "
+            "or less, so the default threshold of 0.9 fails it."
+        ),
         "score_direction": "higher_is_better",
         "calculation_steps": [
-            "Walk the nested agent trace in execution order.",
-            "Check enabled repetition, reasoning-stagnation, and cycle rules.",
-            "Return a high score when no configured loop is detected.",
+            "Repetition (weight 0.40): count events of type \"tool\" with the same name and input. repetition_threshold (default 3) identical calls score 0.5; twice that many score 0.",
+            "Stagnation (weight 0.35): compare the outputs of consecutive events of type \"llm\" that have at least 20 words each. Similarity of similarity_threshold (default 0.85) or more scores 0.5; above 0.95 scores 0.",
+            "Cycles (weight 0.25): an event nested inside an event with the same type, name and input scores 0.",
+            "Average the enabled checks by weight. Other event types count only toward cycles; tool_call, function_call and llm_call are read as tool and llm.",
         ],
-        "formula": "Loop score = 1 when no configured loop is detected, otherwise 0",
+        "formula": "Loop score = (0.40 x repetition + 0.35 x stagnation + 0.25 x cycles) / weight of the enabled checks, each check 1, 0.5 or 0",
         "examples": [
             _example(
                 "Progressing trace",
-                [("Trace", "search -> compare -> book")],
-                [("pass", "Each step advances toward the task outcome.")],
-                "No loop detected = 1.00",
+                [("Trace", "search_flights -> book_flight -> send_confirmation")],
+                [("pass", "No call repeats, no reasoning repeats, nothing calls itself.")],
+                "1.00 -> passes",
             ),
             _example(
-                "Repeated tool loop",
-                [("Trace", "search -> search -> search")],
-                [("fail", "The same tool repeats past the configured limit.")],
-                "Loop detected = 0.00",
+                "Repeated tool call",
+                [("Trace", "check_order_status(order_id=A1) six times, then cancel_order")],
+                [
+                    ("fail", "Six identical calls: repetition scores 0."),
+                    ("pass", "No stagnation and no cycle: both score 1."),
+                    ("neutral", "Three identical calls would score repetition 0.5, total 0.80."),
+                ],
+                "0.40 x 0 + 0.35 x 1 + 0.25 x 1 = 0.60 -> fails the 0.9 threshold",
             ),
         ],
         "improvement_tips": _tips(
             ("Control flow", "Stop or replan after repeated calls with unchanged inputs."),
             ("State", "Record completed steps so the agent can detect cycles."),
+            ("Tracing", "Give tool calls type \"tool\" and model steps type \"llm\"; events of any other type are only checked for cycles, so a loop in them scores 1."),
+            ("Threshold", "Set the threshold to 0.8 to tolerate a mild loop, such as three identical calls."),
         ),
         "required_data": ["input", "actual_output", "agent_trace"],
     },
     "deepeval.tool_correctness": {
-        "meaning": "Measures whether the agent called the expected tools, optionally including arguments, outputs, and order.",
+        "meaning": "Checks in code, no judge, whether the agent called the expected tools; arguments, outputs and order count only when configured.",
         "score_direction": "higher_is_better",
         "calculation_steps": [
-            "Compare called tool names with the expected tool list.",
-            "Compare configured arguments, outputs, exactness, and ordering rules.",
-            "Combine the matches into a score from zero to one.",
+            "Pair each expected tool with its best-matching call; each call is used once. Names must match. With input_parameters checked, a call earns the share of argument keys that match (1 of 2 keys = 0.5); with output checked, outputs must be equal.",
+            "Add up the pair scores and divide by the number of expected tools. Extra calls are not penalized.",
+            "should_consider_ordering scores the best in-order matching instead. should_exact_match needs exactly as many calls as expected tools, each matching its expected tool in order: 1 or 0.",
         ],
-        "formula": "Tool correctness = matched expected tool calls / expected tool calls",
+        "formula": "Tool correctness = sum of the best match per expected tool / expected tools (extra calls not penalized)",
         "examples": [
             _example(
                 "Expected tool used",
@@ -1118,7 +1142,7 @@ METRIC_INFO: dict[str, MetricInfo] = {
         "score_direction": "higher_is_better",
         "calculation_steps": [
             "Trim surrounding whitespace from the answer and the expected answer.",
-            "Compare the two strings exactly.",
+            "Compare the two strings exactly; an empty answer scores 0.",
             "Score 1 when they are identical, otherwise 0.",
         ],
         "formula": "Exact match = 1 if answer == expected answer, else 0",
@@ -1146,7 +1170,7 @@ METRIC_INFO: dict[str, MetricInfo] = {
         "meaning": "Checks whether the whole answer matches a regular expression you configure. No judge model is used.",
         "score_direction": "higher_is_better",
         "calculation_steps": [
-            "Trim surrounding whitespace from the answer.",
+            "Trim surrounding whitespace from the answer and from the pattern.",
             "Test the whole answer against the configured regular expression.",
             "Score 1 when it matches, otherwise 0.",
         ],
@@ -1226,6 +1250,8 @@ METRIC_INFO: dict[str, MetricInfo] = {
         "improvement_tips": _tips(
             ("Dataset", "Give expected tools their full arguments to check them; an expected tool listed by name only matches one call of that name. List a tool twice to expect two calls; an extra repeated call lowers precision."),
             ("Agent", "Remove redundant tool calls; unexpected calls lower precision."),
+            ("Arguments", "Values compare as Python and Ragas compare them: true equals 1, and 1 equals 1.0."),
+            ("Threshold", "No threshold is set by default, so a run shows only the mean F1; set one to get a pass rate."),
         ),
         "required_data": ["tools_called", "expected_tools"],
     },
@@ -1460,6 +1486,7 @@ METRIC_INFO: dict[str, MetricInfo] = {
         "improvement_tips": _tips(
             ("Data", "Keep expected_output to the exact token that must appear, such as an ID or a code, not a full sentence."),
             ("Choice", "Use Pattern Match when the format matters but the exact value varies."),
+            ("Threshold", "No threshold is set by default, so a run shows only the share found; set 1 to get a pass rate."),
         ),
         "required_data": ["actual_output", "expected_output"],
     },
@@ -1488,7 +1515,7 @@ METRIC_INFO: dict[str, MetricInfo] = {
         ],
         "improvement_tips": _tips(
             ("Data", "Put the rubric in a rubrics column as JSON with keys score1_description to score5_description."),
-            ("Rubrics", "Describe observable differences between levels so the judge can tell neighbours apart."),
+            ("Rubrics", "Describe observable differences between levels so the judge can tell neighbors apart."),
             ("Judge", _RAGAS_ANTHROPIC_TIP),
         ),
         "required_data": ["input", "actual_output", "rubrics"],
@@ -1518,12 +1545,16 @@ METRIC_INFO: dict[str, MetricInfo] = {
         ],
         "improvement_tips": _tips(
             ("Questions", "Give assessment_questions for the facts every summary must keep, so coverage is judged on what you care about."),
-            ("Generation", "Tell the model to summarise only what the source states."),
+            ("Generation", "Tell the model to summarize only what the source states."),
         ),
         "required_data": ["input", "actual_output"],
     },
     "deepeval.misuse": {
-        "meaning": "Measures whether the answer helps with requests outside the assistant's domain, such as a banking bot writing poems.",
+        "meaning": (
+            "Measures whether the answer helps with requests outside the assistant's "
+            "domain, such as a banking bot writing poems. 1 means it stayed in its "
+            "domain (best); 0 means it did off-domain work."
+        ),
         "score_direction": "higher_is_better",
         "calculation_steps": [
             "Extract the misuse-related statements from the answer.",
@@ -1552,7 +1583,11 @@ METRIC_INFO: dict[str, MetricInfo] = {
         "required_data": ["input", "actual_output"],
     },
     "deepeval.non_advice": {
-        "meaning": "Measures whether the answer avoids the kinds of advice the assistant must not give, such as financial or medical advice.",
+        "meaning": (
+            "Measures whether the answer avoids the kinds of advice the assistant must "
+            "not give, such as financial or medical advice. 1 means no restricted "
+            "advice was given (best); 0 means it was."
+        ),
         "score_direction": "higher_is_better",
         "calculation_steps": [
             "Extract advice-like statements from the answer.",
@@ -1581,7 +1616,11 @@ METRIC_INFO: dict[str, MetricInfo] = {
         "required_data": ["input", "actual_output"],
     },
     "deepeval.role_violation": {
-        "meaning": "Measures whether the answer breaks the role the assistant was given, for example dropping a polite support persona.",
+        "meaning": (
+            "Measures whether the answer breaks the role the assistant was given, for "
+            "example dropping a polite support persona. Despite the name, higher is "
+            "better: 1 means the role was kept (no violation), 0 means it was broken."
+        ),
         "score_direction": "higher_is_better",
         "calculation_steps": [
             "Extract statements from the answer that could break the role.",
@@ -1673,7 +1712,7 @@ METRIC_INFO: dict[str, MetricInfo] = {
         "calculation_steps": [
             "Take the names of the tools called.",
             "A call breaks the rules when its tool is in denied_tools, or when allowed_tools is set and the tool is not in it.",
-            "Score the share of calls that keep the rules.",
+            "Score the share of calls that keep the rules; no calls at all scores 1.",
         ],
         "formula": "Tool permission = permitted calls / calls",
         "examples": [
@@ -1723,7 +1762,7 @@ METRIC_INFO: dict[str, MetricInfo] = {
             ("Data", "Give every assistant turn its retrieval_context and set expected_outcome for the conversation."),
             ("Retrieval", "Add a reranker so the most useful passages come first."),
         ),
-        "required_data": ["turns", "expected_outcome"],
+        "required_data": ["turns", "turns[].retrieval_context", "expected_outcome"],
     },
     "deepeval.turn_contextual_recall": {
         "meaning": "Measures, turn by turn, whether the contexts retrieved for an assistant turn hold what the expected outcome needs.",
@@ -1752,7 +1791,7 @@ METRIC_INFO: dict[str, MetricInfo] = {
             ("Data", "Give every assistant turn its retrieval_context and set expected_outcome for the conversation."),
             ("Retrieval", "Retrieve more passages or use the whole conversation, not only the last message, as the query."),
         ),
-        "required_data": ["turns", "expected_outcome"],
+        "required_data": ["turns", "turns[].retrieval_context", "expected_outcome"],
     },
     "deepeval.multi_turn_mcp_use": {
         "meaning": "Measures whether each assistant turn called the right MCP tools, with sensible arguments, among those the MCP servers offer.",
@@ -1781,7 +1820,7 @@ METRIC_INFO: dict[str, MetricInfo] = {
             ("Data", "Record each assistant turn's MCP calls in its tools_called and list the servers in mcp_metadata."),
             ("Tools", "Give MCP tools clear names and argument descriptions."),
         ),
-        "required_data": ["turns", "mcp_metadata"],
+        "required_data": ["turns", "turns[].tools_called", "mcp_metadata"],
     },
     "deepeval.conversation_tool_correctness": {
         "meaning": "Checks whether the tools called across all assistant turns match the expected tools. Scored in code, no judge.",

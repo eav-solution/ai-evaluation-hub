@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 
 import {RunReport, metricLabel} from "@/components/RunReport";
-import {api, getToken} from "@/lib/api";
+import {api, download, getToken} from "@/lib/api";
 import type {Metric, Run, RunResultDetail} from "@/lib/types";
 
 vi.mock("@/lib/api", () => ({api: vi.fn(), download: vi.fn(), getToken: vi.fn()}));
@@ -74,7 +74,17 @@ const run: Run = {
   error: null,
   created_at: "2026-07-13T00:00:00Z",
   finished_at: "2026-07-13T00:01:00Z",
-  summaries: [{metric_key: metric.key, mean: 0.8, min: 0.8, max: 0.8, p50: 0.8, pass_rate: 1, threshold: 0.5}],
+  summaries: [{
+    metric_key: metric.key,
+    mean: 0.8,
+    min: 0.8,
+    max: 0.8,
+    p50: 0.8,
+    pass_rate: 1,
+    threshold: 0.5,
+    scored_count: 1,
+    errored_count: 0,
+  }],
 };
 
 beforeEach(() => {
@@ -202,7 +212,7 @@ describe("RunReport metric information", () => {
     expect(screen.getByText("Output blocks")).toBeInTheDocument();
     expect(screen.getAllByText("Describe the chart")).toHaveLength(2);
     expect(screen.getAllByText("Revenue rises.")).toHaveLength(2);
-    const image = await screen.findByRole("img", {name: "result image"});
+    const image = await screen.findByRole("img", {name: "Input image 1"});
     expect(image).toHaveAttribute("src", "blob:mock");
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/workspaces/workspace-1/assets/asset-input",
@@ -213,7 +223,7 @@ describe("RunReport metric information", () => {
     );
 
     fireEvent.click(metadataSummary);
-    expect(screen.queryByRole("img", {name: "result image"})).not.toBeInTheDocument();
+    expect(screen.queryByRole("img", {name: "Input image 1"})).not.toBeInTheDocument();
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock");
 
     unmount();
@@ -236,7 +246,17 @@ describe("RunReport metric information", () => {
       progress_done: 3,
       progress_total: 3,
       summaries: [
-        {metric_key: toxicity.key, mean: 0.1, min: 0.1, max: 0.8, p50: 0.1, pass_rate: 0.5, threshold: 0.5},
+        {
+          metric_key: toxicity.key,
+          mean: 0.1,
+          min: 0.1,
+          max: 0.8,
+          p50: 0.1,
+          pass_rate: 0.5,
+          threshold: 0.5,
+          scored_count: 2,
+          errored_count: 1,
+        },
       ],
     };
     mockReportApi(Promise.resolve([toxicity]), toxicityRun, [
@@ -609,5 +629,150 @@ describe("RunReport polling and paging", () => {
         "/api/workspaces/workspace-1/runs/run-1/results?limit=100&offset=0&failures_only=true",
       ),
     );
+  });
+});
+
+describe("RunReport honest summaries", () => {
+  it("shows display names, median, counts, threshold and a one-decimal pass rate", async () => {
+    const honest: Run = {
+      ...run,
+      summaries: [{...run.summaries[0], pass_rate: 6 / 7, p50: 0.75, scored_count: 7, errored_count: 93}],
+    };
+    mockReportApi(Promise.resolve([metric]), honest, [result(0, "first", 0.9)]);
+    render(<RunReport workspaceId="workspace-1" runId="run-1" />);
+
+    await screen.findByText("RAG benchmark");
+    expect(screen.getByText("Dataset answers")).toBeInTheDocument();
+    expect(await screen.findByText("85.7% pass · passes at ≥ 0.5")).toBeInTheDocument();
+    expect(screen.getByText("Median 0.750")).toBeInTheDocument();
+    expect(screen.getByText("7 scored · 93 errored")).toBeInTheDocument();
+    // Display names replace raw keys in cards, headers and sort options.
+    expect(screen.queryByText(metric.key)).not.toBeInTheDocument();
+    expect(screen.getByRole("columnheader", {name: "Faithfulness"})).toBeInTheDocument();
+    expect(screen.getByRole("option", {name: "Faithfulness"})).toHaveValue(metric.key);
+    // Rows are numbered from 1; static rows show processing time, not latency.
+    expect(screen.getByRole("columnheader", {name: "Processing time"})).toBeInTheDocument();
+    expect(within(screen.getAllByRole("row")[1]).getByText("1")).toBeInTheDocument();
+  });
+
+  it("keeps a metric that never scored and leaves it off the quality chart", async () => {
+    const failed: Run = {
+      ...run,
+      summaries: [{
+        ...run.summaries[0],
+        mean: null,
+        min: null,
+        max: null,
+        p50: null,
+        pass_rate: null,
+        scored_count: 0,
+        errored_count: 4,
+      }],
+    };
+    mockReportApi(Promise.resolve([metric]), failed);
+    render(<RunReport workspaceId="workspace-1" runId="run-1" />);
+
+    await screen.findByText("RAG benchmark");
+    expect(await screen.findByText("No pass rate: nothing scored")).toBeInTheDocument();
+    expect(screen.getByText("0 scored · 4 errored")).toBeInTheDocument();
+    const comparison = JSON.parse(
+      screen.getAllByTestId("bar-chart")[0].getAttribute("data-points")!,
+    );
+    expect(comparison).toEqual([]);
+  });
+
+  it("colours only real passes green and leaves unjudged scores neutral", async () => {
+    const unjudged = {
+      ...result(1, "no threshold", null),
+      scores: {[toxicity.key]: {score: 0.4, reason: null, passed: null, error: null}},
+    };
+    mockReportApi(Promise.resolve([toxicity]), {
+      ...run,
+      metric_config: {metrics: [{key: toxicity.key}]},
+    }, [result(0, "passes", 0.1), result(2, "fails", 0.9), unjudged]);
+    render(<RunReport workspaceId="workspace-1" runId="run-1" />);
+
+    expect(await screen.findByText("0.100")).toHaveClass("score", "good");
+    expect(screen.getByText("0.900")).toHaveClass("score", "bad");
+    const neutral = screen.getByText("0.400");
+    expect(neutral).toHaveClass("score");
+    expect(neutral).not.toHaveClass("good");
+    expect(neutral).not.toHaveClass("bad");
+  });
+
+  it("clears the results error once a retry succeeds", async () => {
+    vi.useFakeTimers();
+    let failNext = true;
+    mockedApi.mockImplementation((path: string) => {
+      if (path === "/api/metrics") return Promise.resolve([metric]) as never;
+      if (path.includes("/results?")) {
+        if (failNext) {
+          failNext = false;
+          return Promise.reject(new Error("Results unavailable")) as never;
+        }
+        return Promise.resolve(resultPage([result(0, "row 0", 0.9)])) as never;
+      }
+      return Promise.resolve(run) as never;
+    });
+    render(<RunReport workspaceId="workspace-1" runId="run-1" />);
+    await act(async () => {});
+    expect(screen.getByText("Results unavailable")).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(screen.getByText("row 0")).toBeInTheDocument();
+    expect(screen.queryByText("Results unavailable")).not.toBeInTheDocument();
+  });
+});
+
+describe("RunReport actions", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("names its download buttons and reports a failed download", async () => {
+    vi.mocked(download).mockRejectedValueOnce(new Error("Download failed: Run not found"));
+    mockReportApi(Promise.resolve([metric]));
+    render(<RunReport workspaceId="workspace-1" runId="run-1" />);
+
+    fireEvent.click(await screen.findByRole("button", {name: "Download HTML report"}));
+    expect(await screen.findByText("Download failed: Run not found")).toBeInTheDocument();
+    expect(download).toHaveBeenCalledWith(
+      "/api/workspaces/workspace-1/runs/run-1/report.html",
+      "RAG benchmark.html",
+    );
+    expect(screen.getByRole("button", {name: "Download CSV results"})).toBeInTheDocument();
+    expect(screen.getByRole("button", {name: "Download JSON results"})).toBeInTheDocument();
+  });
+
+  it("deletes a finished run after confirmation", async () => {
+    const onDeleted = vi.fn();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    mockReportApi(Promise.resolve([metric]));
+    render(<RunReport workspaceId="workspace-1" runId="run-1" onDeleted={onDeleted} />);
+
+    const remove = await screen.findByRole("button", {name: "Delete"});
+    fireEvent.click(remove);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(mockedApi).not.toHaveBeenCalledWith(
+      "/api/workspaces/workspace-1/runs/run-1",
+      {method: "DELETE"},
+    );
+
+    fireEvent.click(remove);
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledOnce());
+    expect(mockedApi).toHaveBeenCalledWith(
+      "/api/workspaces/workspace-1/runs/run-1",
+      {method: "DELETE"},
+    );
+  });
+
+  it("offers no delete while the run is running", async () => {
+    mockReportApi(Promise.resolve([metric]), {...run, status: "running"});
+    render(<RunReport workspaceId="workspace-1" runId="run-1" />);
+
+    await screen.findByRole("button", {name: "Cancel"});
+    expect(screen.queryByRole("button", {name: "Delete"})).not.toBeInTheDocument();
   });
 });

@@ -10,8 +10,8 @@ const groups = [
   {
     label: "Benchmarks",
     items: [
-      ["Public Benchmarks", "model-benchmarks"],
-      ["Private Benchmarks", "private-benchmarks"],
+      ["Public benchmarks", "model-benchmarks"],
+      ["Private benchmarks", "private-benchmarks"],
     ],
   },
   {
@@ -51,7 +51,7 @@ export function WorkspaceNav({workspaceId}: {workspaceId: string}) {
     <aside className="sidebar">
       <Link className="brand" href={`/w/${workspaceId}/datasets`}>
         <span className="brand-mark">E</span>
-        <span>EvalHub</span>
+        <span>AI Evaluation Hub</span>
       </Link>
       {workspaces.length > 0 && (
         <label className="workspace-switcher">

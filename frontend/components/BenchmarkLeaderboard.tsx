@@ -9,6 +9,7 @@ import {BenchmarkInfoButton} from "@/components/BenchmarkInfoModal";
 import {DetailsDialog} from "@/components/ModelBenchmarkDetails";
 import {
   directionLabel,
+  fractionDigits,
   groupBenchmarksByCategory,
   isArchived,
   paretoFrontier,
@@ -19,10 +20,11 @@ import {
 
 export type LeaderboardRow = {
   key: string;
-  rank: number;
+  /** Null for a row listed without a rank (not comparable with the others); it goes last and stays out of charts. */
+  rank: number | null;
   /** Plain-text name, used as the axis label in the chart popup. */
   name: string;
-  /** Comparable price in USD per 1M tokens; rows without one are left out of the price view. */
+  /** Comparable price in USD per 1M tokens; rows without one are left out of the price view, $0 is listed as free. */
   price?: number | null;
   label: ReactNode;
   badges?: ReactNode;
@@ -41,7 +43,7 @@ const TOP_N = 5;
 export function TierBadge({tier}: {tier: ModelTier}): ReactNode {
   const {letter, name} = TIERS[tier];
   return (
-    <span className="leaderboard-tier-badge" title={name}>
+    <span className="leaderboard-tier-badge">
       <span aria-hidden="true">{letter}</span>
       <span className="sr-only">{name}</span>
     </span>
@@ -51,11 +53,15 @@ export function TierBadge({tier}: {tier: ModelTier}): ReactNode {
 /** Price against score: the frontier is every model that no other model beats on both. */
 function ParetoChart({entry}: {entry: LeaderboardEntry}): ReactNode {
   const {benchmark, rows} = entry;
-  const points = rows.flatMap((row) => (row.price ? [{key: row.key, name: row.name, price: row.price, value: row.value}] : []));
-  const onFrontier = paretoFrontier(points, benchmark.direction);
+  const priced = rows.flatMap((row) => (row.price != null ? [{key: row.key, name: row.name, price: row.price, value: row.value}] : []));
+  // The frontier counts free models; a log scale has no zero, so they are named in the caption instead of drawn.
+  const onFrontier = paretoFrontier(priced, benchmark.direction);
+  const points = priced.filter((point) => point.price > 0);
+  const free = priced.filter((point) => point.price === 0);
   const frontier = points.filter((point) => onFrontier.has(point.key)).sort((a, b) => a.price - b.price);
   const rest = points.filter((point) => !onFrontier.has(point.key));
-  const unpriced = rows.length - points.length;
+  const frontierNames = priced.filter((point) => onFrontier.has(point.key)).sort((a, b) => a.price - b.price).map((point) => point.name);
+  const unpriced = rows.length - priced.length;
   // Log axis: pad the range a little and tick at 1-2-5 steps, which recharts does not pick on its own.
   const prices = points.map((point) => point.price);
   const domain = [Math.min(...prices) / 1.4, Math.max(...prices) * 1.4];
@@ -63,10 +69,10 @@ function ParetoChart({entry}: {entry: LeaderboardEntry}): ReactNode {
     .flatMap((power) => [1, 2, 5].map((step) => Number((step * 10 ** power).toPrecision(1))))
     .filter((tick) => tick >= domain[0] && tick <= domain[1]);
 
-  if (points.length === 0) return <p className="leaderboard-empty">No listed model has a reported price.</p>;
+  if (priced.length === 0) return <p className="leaderboard-empty">No listed model has a reported price.</p>;
   return (
     <>
-      <div className="leaderboard-chart" style={{height: 380}}>
+      {points.length > 0 && <div className="leaderboard-chart" style={{height: 380}}>
         <ResponsiveContainer width="100%" height="100%">
           <ScatterChart margin={{top: 16, right: 110, bottom: 28, left: 0}}>
             <CartesianGrid stroke="var(--line-soft)" />
@@ -107,10 +113,11 @@ function ParetoChart({entry}: {entry: LeaderboardEntry}): ReactNode {
             </Scatter>
           </ScatterChart>
         </ResponsiveContainer>
-      </div>
+      </div>}
       <p className="leaderboard-chart-caption">
-        <strong>Pareto frontier:</strong> {frontier.map((point) => point.name).join(", ")}. No other listed model is both cheaper
+        <strong>Pareto frontier:</strong> {frontierNames.join(", ")}. No other listed model is both cheaper
         and better. Price is the base rate blended 3 input : 1 output.
+        {free.length > 0 && ` Free ($0, not drawn on the log scale): ${free.map((point) => point.name).join(", ")}.`}
         {unpriced > 0 && ` ${unpriced} without a reported price left out.`}
       </p>
     </>
@@ -119,10 +126,11 @@ function ParetoChart({entry}: {entry: LeaderboardEntry}): ReactNode {
 
 /** Popup chart of one benchmark: every row as ranked bars, or price against score. */
 function LeaderboardChart({entry, onClose}: {entry: LeaderboardEntry; onClose: () => void}): ReactNode {
-  const {benchmark, rows} = entry;
+  const {benchmark} = entry;
+  const rows = entry.rows.filter((row) => row.rank !== null);
   const id = useId();
   const [mode, setMode] = useState<"ranking" | "price">("ranking");
-  const hasPrices = rows.some((row) => row.price);
+  const hasPrices = rows.some((row) => row.price != null);
   return (
     <DetailsDialog labelledBy={`${id}-chart-title`} onClose={onClose}>
       <header className="model-benchmark-details-header">
@@ -138,7 +146,7 @@ function LeaderboardChart({entry, onClose}: {entry: LeaderboardEntry; onClose: (
           <button type="button" aria-pressed={mode === "price"} onClick={() => setMode("price")}>Price vs score</button>
         </div>
       )}
-      {mode === "price" ? <ParetoChart entry={entry} /> : (
+      {mode === "price" ? <ParetoChart entry={{benchmark, rows}} /> : (
         <div className="leaderboard-chart" style={{height: rows.length * 30 + 40}}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={rows} layout="vertical" margin={{top: 0, right: 48, bottom: 0, left: 0}}>
@@ -169,6 +177,8 @@ function LeaderboardCard({entry, onOpenInfo}: {entry: LeaderboardEntry; onOpenIn
     wasCharting.current = charting;
   }, [charting]);
   const visible = expanded ? rows : rows.slice(0, TOP_N);
+  // One precision per card, the most any row recorded, so 89.10 is not shown as 89.1 beside 88.95.
+  const digits = Math.max(0, ...rows.map((row) => fractionDigits(row.value)));
 
   return (
     <article className="leaderboard-card" aria-labelledby={`${id}-title`}>
@@ -204,7 +214,9 @@ function LeaderboardCard({entry, onOpenInfo}: {entry: LeaderboardEntry; onOpenIn
         <ol id={`${id}-list`} className="leaderboard-rows">
           {visible.map((row) => (
             <li key={row.key} className="leaderboard-row">
-              <span className="leaderboard-rank">{row.rank}</span>
+              <span className="leaderboard-rank">
+                {row.rank ?? <><span aria-hidden="true">—</span><span className="sr-only">Not ranked</span></>}
+              </span>
               <div className="leaderboard-main">
                 <div className="leaderboard-label" data-tip={row.name || undefined}>{row.label}{row.badges}</div>
                 {row.extra}
@@ -213,7 +225,7 @@ function LeaderboardCard({entry, onOpenInfo}: {entry: LeaderboardEntry; onOpenIn
                 </div>
               </div>
               <button type="button" className="model-benchmark-score-button" aria-label={row.scoreAriaLabel} onClick={row.onSelectScore}>
-                {row.value} {row.unit}
+                {row.value.toFixed(digits)} {row.unit}
               </button>
             </li>
           ))}

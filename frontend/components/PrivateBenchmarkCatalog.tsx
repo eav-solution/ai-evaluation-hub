@@ -10,13 +10,11 @@ import {api} from "@/lib/api";
 import {
   barPercent,
   filterModels,
-  groupByReleaseYear,
-  isArchived,
+  NOT_RANKED_LABEL,
   publicScoreFor,
   rankRows,
-  releaseYear,
   scoreDelta,
-  sortByReleaseDateDesc,
+  selectModelSet,
   TIERS,
   type BenchmarkDefinition,
   type BenchmarkScore,
@@ -47,13 +45,6 @@ type Selection = {
 
 type Data = {pub: ModelBenchmarkCatalogPayload; priv: PrivateBenchmarkCatalogPayload};
 
-type ModelsView = {
-  current: ModelRecord[];
-  older: ModelRecord[];
-  olderGroups: Array<{year: string; models: ModelRecord[]}>;
-  included: ModelRecord[];
-};
-
 const decimals = (n: number) => Math.max(1, String(n).split(".")[1]?.length ?? 0);
 const deltaPrecision = (a: number, b: number) => Math.max(decimals(a), decimals(b));
 
@@ -68,7 +59,6 @@ export function PrivateBenchmarkCatalog(): ReactNode {
   const [error, setError] = useState("");
   const [view, setView] = useState<PrivateView>("text_code");
   const [filters, setFilters] = useState<ModelFilters>({tier: "all", providerId: "all", query: ""});
-  // "current" = current models only, "all" = current + older, a year = older models released that year only.
   const [modelSet, setModelSet] = useState("current");
   const [infoBenchmark, setInfoBenchmark] = useState<BenchmarkDefinition | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -104,16 +94,15 @@ export function PrivateBenchmarkCatalog(): ReactNode {
     };
   }, [load]);
 
-  const models = useMemo((): ModelsView => {
-    if (!data) return {current: [], older: [], olderGroups: [], included: []};
-    const filtered = filterModels(data.pub.models, filters);
-    const current = filtered.filter((model) => !isArchived(model));
-    const older = sortByReleaseDateDesc(filtered.filter(isArchived));
-    const olderGroups = groupByReleaseYear(older);
-    const shownCurrent = modelSet === "current" || modelSet === "all" ? current : [];
-    const shownOlder = modelSet === "current" ? [] : modelSet === "all" ? older : older.filter((model) => releaseYear(model) === modelSet);
-    return {current, older, olderGroups, included: [...shownCurrent, ...shownOlder]};
-  }, [data, filters, modelSet]);
+  // Only models with private results count; search matches the row text, model name and configuration label.
+  const query = filters.query.trim().toLowerCase();
+  const models = useMemo(() => {
+    if (!data) return selectModelSet([], modelSet);
+    const tested = data.pub.models.filter((model) => data.priv.configurations.some((configuration) => configuration.model_id === model.id
+      && data.priv.results.some((result) => result.configuration_id === configuration.id)
+      && rowText(model, configuration).toLowerCase().includes(query)));
+    return selectModelSet(filterModels(tested, {...filters, query: ""}), modelSet);
+  }, [data, filters, query, modelSet]);
 
   if (loading) return <p className="notice">Loading private benchmarks…</p>;
   if (error) {
@@ -127,6 +116,9 @@ export function PrivateBenchmarkCatalog(): ReactNode {
   if (!data) return null;
 
   const {pub, priv} = data;
+  const testedProviders = new Set(pub.models
+    .filter((model) => priv.configurations.some((configuration) => configuration.model_id === model.id))
+    .map((model) => model.provider_id));
   const hasTrackResults = priv.results.some((r) => pub.benchmarks.some((b) => b.id === r.benchmark_id && b.track === view));
 
   const entries: LeaderboardEntry[] = pub.benchmarks
@@ -136,14 +128,21 @@ export function PrivateBenchmarkCatalog(): ReactNode {
         .filter((configuration) => configuration.model_id === model.id)
         .flatMap((configuration) => {
           const result = priv.results.find((r) => r.configuration_id === configuration.id && r.benchmark_id === benchmark.id);
-          return result ? [{configuration, model, result, text: `${model.display_name} · ${configuration.label}`}] : [];
+          const text = rowText(model, configuration);
+          return result && text.toLowerCase().includes(query) ? [{configuration, model, result, text}] : [];
         }));
-      const rows = rankRows(candidates, ({result}) => result.value, ({text}) => text, benchmark.direction)
+      // A "Not ranked" result is not comparable with the others: it is listed after them, without a rank.
+      const ranked = rankRows(candidates.filter(({result}) => !notRankedReason(result)), ({result}) => result.value, ({text}) => text, benchmark.direction);
+      const unranked = candidates.filter(({result}) => notRankedReason(result))
+        .sort((a, b) => a.text.localeCompare(b.text))
+        .map((item) => ({item, rank: null}));
+      const rows = [...ranked, ...unranked]
         .map(({item: {configuration, model, result, text}, rank}) => {
           const publicScore = publicScoreFor(pub.scores, model.id, benchmark.id);
           const delta = publicScore ? scoreDelta(result.value, publicScore.value, benchmark.direction) : null;
           const precision = publicScore ? deltaPrecision(result.value, publicScore.value) : 1;
           const neutral = !delta || delta.favorable === null || Number(delta.delta.toFixed(precision)) === 0;
+          const reason = notRankedReason(result);
           return {
             key: configuration.id,
             rank,
@@ -154,20 +153,22 @@ export function PrivateBenchmarkCatalog(): ReactNode {
             barPercent: barPercent(result.value, benchmark),
             scoreAriaLabel: `View ${benchmark.display_name} result for ${model.display_name} ${configuration.label}`,
             onSelectScore: () => setSelection({configuration, model, benchmark, result, publicScore}),
-            extra: publicScore && delta ? (
-              <span className={`private-benchmark-delta${neutral ? "" : delta.favorable ? " favorable" : " unfavorable"}`}>
-                Public {publicScore.value} ({formatDelta(delta.delta, precision)})
-              </span>
-            ) : <span className="private-benchmark-delta">Public —</span>,
+            extra: (
+              <>
+                {publicScore && delta ? (
+                  <span className={`private-benchmark-delta${neutral ? "" : delta.favorable ? " favorable" : " unfavorable"}`}>
+                    Public {publicScore.value} ({formatDelta(delta.delta, precision)})
+                  </span>
+                ) : <span className="private-benchmark-delta">Public —</span>}
+                {reason && <span className="private-benchmark-delta">{NOT_RANKED_LABEL}: {reason}</span>}
+              </>
+            ),
           };
         });
       return {benchmark, rows};
     });
 
   const yearOptions = models.olderGroups.map((group) => ({year: group.year, count: group.models.length}));
-  if (modelSet !== "current" && modelSet !== "all" && !yearOptions.some((option) => option.year === modelSet)) {
-    yearOptions.push({year: modelSet, count: 0});
-  }
 
   return (
     <section className="model-benchmark-catalog" aria-label="Private benchmarks">
@@ -179,13 +180,16 @@ export function PrivateBenchmarkCatalog(): ReactNode {
             </button>
           ))}
         </div>
+        <div className="model-benchmark-catalog-meta">
+          <span>Last updated: {priv.last_updated_at}</span>
+        </div>
         <div className="model-benchmark-filters">
           <label>
             Models
-            <select value={modelSet} onChange={(event) => setModelSet(event.target.value)}>
+            <select value={models.selection} onChange={(event) => setModelSet(event.target.value)}>
               <option value="current">Current ({models.current.length})</option>
               <option value="all">Current + older ({models.current.length + models.older.length})</option>
-              <optgroup label="Older, by release year">
+              <optgroup label="Current + older from">
                 {yearOptions.map((option) => (
                   <option key={option.year} value={option.year}>{option.year} ({option.count})</option>
                 ))}
@@ -209,11 +213,11 @@ export function PrivateBenchmarkCatalog(): ReactNode {
               onChange={(event) => setFilters((current) => ({...current, providerId: event.target.value}))}
             >
               <option value="all">All providers</option>
-              {pub.providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.display_name}</option>)}
+              {pub.providers.filter((provider) => testedProviders.has(provider.id)).map((provider) => <option key={provider.id} value={provider.id}>{provider.display_name}</option>)}
             </select>
           </label>
           <label>
-            Search full model name
+            Search model or configuration
             <input
               type="search"
               value={filters.query}
@@ -227,8 +231,8 @@ export function PrivateBenchmarkCatalog(): ReactNode {
         <p className="model-benchmark-tier-empty" role="status">
           No private results yet.
         </p>
-      ) : models.included.length === 0 || entries.every((entry) => entry.rows.length === 0) ? (
-        <p className="model-benchmark-tier-empty" role="status">No models match these filters</p>
+      ) : entries.every((entry) => entry.rows.length === 0) ? (
+        <p className="model-benchmark-tier-empty" role="status">No private results for these filters</p>
       ) : (
         <BenchmarkLeaderboard
           key={view + JSON.stringify(filters) + modelSet}
@@ -290,5 +294,9 @@ function PrivateDetails({selection, onClose}: {selection: Selection | null; onCl
     </DetailsDialog>
   );
 }
+
+const notRankedReason = (result: PrivateBenchmarkResult) => result.setup.find((detail) => detail.label === NOT_RANKED_LABEL)?.value;
+
+const rowText = (model: ModelRecord, configuration: RunConfiguration) => `${model.display_name} · ${configuration.label}`;
 
 const setupRows = (setup: SetupDetail[]): Array<[string, ReactNode]> => setup.map(({label, value}) => [label, value]);

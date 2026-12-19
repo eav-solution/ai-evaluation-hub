@@ -42,6 +42,8 @@ describe("RunsPage", () => {
       await vi.advanceTimersByTimeAsync(5000);
     });
     expect(screen.getByText("Nightly")).toBeInTheDocument();
+    // The wizard's name for the mode, not the raw value.
+    expect(screen.getByText(/^Dataset answers · /)).toBeInTheDocument();
     expect(screen.queryByText("Gateway timeout")).not.toBeInTheDocument();
   });
 });

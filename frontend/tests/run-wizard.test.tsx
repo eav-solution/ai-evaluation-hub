@@ -371,7 +371,7 @@ describe("RunWizard", () => {
 
     expect(screen.getByLabelText("Image Coherence")).toBeDisabled();
     expect(screen.getByLabelText("Image Helpfulness")).toBeDisabled();
-    expect(screen.getAllByText("Static datasets or ingestion only")).toHaveLength(2);
+    expect(screen.getAllByText("Not available with a live endpoint")).toHaveLength(2);
     expect(screen.getByRole("button", {name: "Launch evaluation"})).toBeDisabled();
   });
 
@@ -386,8 +386,8 @@ describe("RunWizard", () => {
     );
 
     fireEvent.click(screen.getByLabelText("Image Coherence"));
-    await waitFor(() => expect(screen.getByLabelText("LLM Model")).toBeEnabled());
-    fireEvent.click(screen.getByLabelText("LLM Model"));
+    await waitFor(() => expect(screen.getByLabelText("LLM model")).toBeEnabled());
+    fireEvent.click(screen.getByLabelText("LLM model"));
     fireEvent.click(screen.getByRole("option", {name: "chat-a"}));
 
     const launch = screen.getByRole("button", {name: "Launch evaluation"});
@@ -396,13 +396,13 @@ describe("RunWizard", () => {
     fireEvent.click(vision);
     expect(launch).toBeEnabled();
 
-    fireEvent.click(screen.getByLabelText("LLM Model"));
+    fireEvent.click(screen.getByLabelText("LLM model"));
     fireEvent.click(screen.getByRole("option", {name: "chat-b"}));
     expect(vision).not.toBeChecked();
     expect(launch).toBeDisabled();
 
     fireEvent.click(vision);
-    fireEvent.change(screen.getByLabelText("LLM Connection"), {
+    fireEvent.change(screen.getByLabelText("LLM connection"), {
       target: {value: secondCustomConnection.id},
     });
     expect(vision).not.toBeChecked();
@@ -615,7 +615,7 @@ describe("RunWizard", () => {
     );
 
     fireEvent.click(screen.getByLabelText("Conversation Completeness"));
-    expect(screen.getByLabelText("LLM Connection")).toBeInTheDocument();
+    expect(screen.getByLabelText("LLM connection")).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("Live endpoint"));
     expect(screen.getByLabelText("Turns JSONPath")).toBeInTheDocument();
     expect(screen.getByLabelText("MCP events JSONPath")).toBeInTheDocument();
@@ -639,7 +639,7 @@ describe("RunWizard", () => {
     );
 
     fireEvent.click(screen.getByLabelText("Goal Accuracy"));
-    fireEvent.click(screen.getByLabelText("LLM Model"));
+    fireEvent.click(screen.getByLabelText("LLM model"));
     fireEvent.click(screen.getByRole("option", {name: "gpt-4o"}));
     const launch = screen.getByRole("button", {name: "Launch evaluation"});
     expect(launch).toBeEnabled();
@@ -683,11 +683,11 @@ describe("RunWizard", () => {
       />,
     );
     fireEvent.click(screen.getByLabelText("Semantic Similarity"));
-    expect(screen.queryByLabelText("LLM Connection")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Embedding Connection"), {
+    expect(screen.queryByLabelText("LLM connection")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Embedding connection"), {
       target: {value: nativeConnection.id},
     });
-    fireEvent.click(screen.getByLabelText("Embedding Model"));
+    fireEvent.click(screen.getByLabelText("Embedding model"));
     fireEvent.click(screen.getByRole("option", {name: "text-embedding-3-small"}));
     fireEvent.click(screen.getByRole("button", {name: "Launch evaluation"}));
 
@@ -714,8 +714,8 @@ describe("RunWizard", () => {
     );
 
     fireEvent.click(screen.getByLabelText("Agent Loop Detection"));
-    expect(screen.queryByLabelText("LLM Connection")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("LLM Model")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("LLM connection")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("LLM model")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", {name: "Launch evaluation"}));
 
     await waitFor(() => {
@@ -761,8 +761,8 @@ describe("RunWizard", () => {
     );
 
     fireEvent.click(screen.getByLabelText("Task Completion"));
-    expect(screen.getByLabelText("LLM Connection")).toBeInTheDocument();
-    expect(screen.getByLabelText("LLM Model")).toBeInTheDocument();
+    expect(screen.getByLabelText("LLM connection")).toBeInTheDocument();
+    expect(screen.getByLabelText("LLM model")).toBeInTheDocument();
   });
 
   it("collects Agentic endpoint mappings before enabling a tool metric", async () => {
@@ -811,6 +811,46 @@ describe("RunWizard", () => {
     });
   });
 
+  it("names the endpoint field with invalid JSON instead of a raw parser error", async () => {
+    render(
+      <RunWizard
+        workspaceId="workspace-1"
+        initialDatasets={[{...agentDataset, schema_map: {input: "prompt"}}]}
+        initialMetrics={[toolCorrectness]}
+        initialConnections={[]}
+      />,
+    );
+
+    fireEvent.click(screen.getByLabelText("Live endpoint"));
+    for (const [label, value] of [
+      ["Agent trace JSONPath", "$.trace"],
+      ["Tools called JSONPath", "$.called"],
+      ["Expected tools JSONPath", "$.expected"],
+      ["URL", "https://example.test/agent"],
+      ["Headers (JSON)", "{bad"],
+    ]) {
+      fireEvent.change(screen.getByLabelText(label), {target: {value}});
+    }
+    fireEvent.click(screen.getByLabelText("Tool Correctness"));
+    fireEvent.click(screen.getByRole("button", {name: "Launch evaluation"}));
+
+    expect(await screen.findByText("Headers must be valid JSON")).toBeInTheDocument();
+    expect(mockedApi.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  });
+
+  it("labels the MCP family in capitals", () => {
+    render(
+      <RunWizard
+        workspaceId="workspace-1"
+        initialDatasets={[agentDataset]}
+        initialMetrics={[{...toolCorrectness, key: "deepeval.mcp_use", display_name: "MCP Use", family: "mcp"}]}
+        initialConnections={[]}
+      />,
+    );
+
+    expect(screen.getByRole("heading", {name: "MCP"})).toBeInTheDocument();
+  });
+
   it("uses consistent LLM and embedding field labels", () => {
     render(
       <RunWizard
@@ -823,10 +863,10 @@ describe("RunWizard", () => {
 
     fireEvent.click(screen.getByLabelText("Answer Relevancy"));
 
-    expect(screen.getByLabelText("LLM Connection")).toBeDefined();
-    expect(screen.getByLabelText("LLM Model")).toBeDefined();
-    expect(screen.getByLabelText("Embedding Connection")).toBeDefined();
-    expect(screen.getByLabelText("Embedding Model")).toBeDefined();
+    expect(screen.getByLabelText("LLM connection")).toBeDefined();
+    expect(screen.getByLabelText("LLM model")).toBeDefined();
+    expect(screen.getByLabelText("Embedding connection")).toBeDefined();
+    expect(screen.getByLabelText("Embedding model")).toBeDefined();
   });
 
   it("discovers embedding requirements from metric resource metadata", () => {
@@ -848,8 +888,8 @@ describe("RunWizard", () => {
 
     fireEvent.click(screen.getByLabelText("Metadata embedding"));
 
-    expect(screen.getByLabelText("Embedding Connection")).toBeDefined();
-    expect(screen.getByLabelText("Embedding Model")).toBeDefined();
+    expect(screen.getByLabelText("Embedding connection")).toBeDefined();
+    expect(screen.getByLabelText("Embedding model")).toBeDefined();
   });
 
   it("disables metrics whose required columns are not mapped", () => {
@@ -997,7 +1037,7 @@ describe("RunWizard", () => {
     fireEvent.change(screen.getByLabelText("Retrieval contexts JSONPath"), {
       target: {value: "$.documents"},
     });
-    fireEvent.click(screen.getByLabelText("LLM Model"));
+    fireEvent.click(screen.getByLabelText("LLM model"));
     fireEvent.click(screen.getByRole("option", {name: "gpt-4.1-mini"}));
     fireEvent.click(screen.getByRole("button", {name: "Launch evaluation"}));
 
@@ -1044,7 +1084,7 @@ describe("RunWizard", () => {
     );
 
     fireEvent.click(screen.getByLabelText("JSON Correctness"));
-    fireEvent.click(screen.getByLabelText("LLM Model"));
+    fireEvent.click(screen.getByLabelText("LLM model"));
     fireEvent.click(screen.getByRole("option", {name: "gpt-4.1-mini"}));
     const launch = screen.getByRole("button", {name: "Launch evaluation"});
     expect(launch).toBeEnabled();
@@ -1100,7 +1140,7 @@ describe("RunWizard", () => {
     expect(screen.getByLabelText("Expected schema Advanced JSON")).toHaveValue(
       JSON.stringify(defaultSchema, null, 2),
     );
-    await user.click(screen.getByLabelText("LLM Model"));
+    await user.click(screen.getByLabelText("LLM model"));
     await user.click(screen.getByRole("option", {name: "gpt-4.1-mini"}));
     await user.click(screen.getByRole("button", {name: "Launch evaluation"}));
     await waitFor(() => {
@@ -1164,7 +1204,7 @@ describe("RunWizard", () => {
         initialConnections={[nativeConnection]}
       />,
     );
-    const model = screen.getByLabelText("LLM Model");
+    const model = screen.getByLabelText("LLM model");
     expect(model).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(model);
     expect(screen.getByRole("searchbox", {name: "Search models"})).toBeDefined();
@@ -1180,8 +1220,8 @@ describe("RunWizard", () => {
         initialConnections={[customConnection]}
       />,
     );
-    await waitFor(() => expect(screen.getByLabelText("LLM Model")).toBeDefined());
-    fireEvent.click(screen.getByLabelText("LLM Model"));
+    await waitFor(() => expect(screen.getByLabelText("LLM model")).toBeDefined());
+    fireEvent.click(screen.getByLabelText("LLM model"));
     expect(screen.getByRole("searchbox", {name: "Search models"})).toBeDefined();
   });
 
@@ -1201,11 +1241,11 @@ describe("RunWizard", () => {
       />,
     );
 
-    await waitFor(() => expect(screen.getByLabelText("LLM Model")).toBeDisabled());
-    fireEvent.change(screen.getByLabelText("LLM Connection"), {
+    await waitFor(() => expect(screen.getByLabelText("LLM model")).toBeDisabled());
+    fireEvent.change(screen.getByLabelText("LLM connection"), {
       target: {value: nativeConnection.id},
     });
-    expect(screen.getByLabelText("LLM Model")).not.toBeDisabled();
+    expect(screen.getByLabelText("LLM model")).not.toBeDisabled();
   });
 
   it("requires a separate embedding connection for embedding metrics", async () => {
@@ -1223,15 +1263,15 @@ describe("RunWizard", () => {
     const launch = screen.getByRole("button", {name: /Launch evaluation/i});
     expect(launch).toBeDisabled();
 
-    fireEvent.click(screen.getByLabelText("LLM Model"));
+    fireEvent.click(screen.getByLabelText("LLM model"));
     fireEvent.click(screen.getByRole("option", {name: "gpt-4.1-mini"}));
 
     // an embedding connection picker appears; pick the custom one
-    fireEvent.change(screen.getByLabelText("Embedding Connection"), {
+    fireEvent.change(screen.getByLabelText("Embedding connection"), {
       target: {value: customConnection.id},
     });
-    await waitFor(() => expect(screen.getByLabelText("Embedding Model")).toBeDefined());
-    fireEvent.click(screen.getByLabelText("Embedding Model"));
+    await waitFor(() => expect(screen.getByLabelText("Embedding model")).toBeDefined());
+    fireEvent.click(screen.getByLabelText("Embedding model"));
     fireEvent.change(screen.getByRole("searchbox", {name: "Search models"}), {
       target: {value: "embed"},
     });
@@ -1249,12 +1289,12 @@ describe("RunWizard", () => {
       />,
     );
     fireEvent.click(screen.getByLabelText("Answer Relevancy"));
-    fireEvent.click(screen.getByLabelText("LLM Model"));
+    fireEvent.click(screen.getByLabelText("LLM model"));
     fireEvent.click(screen.getByRole("option", {name: "gpt-4.1-mini"}));
-    fireEvent.change(screen.getByLabelText("Embedding Connection"), {
+    fireEvent.change(screen.getByLabelText("Embedding connection"), {
       target: {value: nativeConnection.id},
     });
-    fireEvent.click(screen.getByLabelText("Embedding Model"));
+    fireEvent.click(screen.getByLabelText("Embedding model"));
     fireEvent.click(screen.getByRole("option", {name: "text-embedding-3-small"}));
     expect(screen.getByRole("button", {name: /Launch evaluation/i})).toBeEnabled();
   });

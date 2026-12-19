@@ -1,6 +1,8 @@
 export type StagedFormat = "csv" | "json" | "jsonl";
 
+// The backend's default MAX_DATASET_ROWS and MAX_UPLOAD_BYTES; change them together.
 export const MAX_ROWS = 5000;
+export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 const EXTENSION_FORMATS: Record<string, StagedFormat> = {
   ".csv": "csv",
@@ -63,7 +65,7 @@ function countCsvRows(text: string): number {
 export function countRecords(text: string, format: StagedFormat): number {
   if (format === "json") {
     const parsed: unknown = JSON.parse(text);
-    if (!Array.isArray(parsed)) throw new Error("JSON root must be an array");
+    if (!Array.isArray(parsed)) throw new Error("A JSON dataset must be an array of records");
     return parsed.length;
   }
   if (format === "jsonl") {

@@ -109,4 +109,42 @@ describe("SettingsPanel connections", () => {
       "My Gateway",
     );
   });
+
+  it("says Verifying only for connections that are verified", async () => {
+    routeApi({post: () => new Promise(() => undefined)});
+    render(<SettingsPanel workspaceId="ws-1" />);
+    await waitFor(() => expect(screen.getByText("OpenAI")).toBeDefined());
+
+    fireEvent.change(screen.getByLabelText("API key"), {target: {value: "sk-openai"}});
+    fireEvent.click(screen.getByRole("button", {name: /Save connection/i}));
+    expect(await screen.findByRole("button", {name: "Saving…"})).toBeDefined();
+  });
+
+  it("labels the custom connection fields and explains private addresses", async () => {
+    routeApi({post: () => new Promise(() => undefined)});
+    render(<SettingsPanel workspaceId="ws-1" />);
+    await waitFor(() => expect(screen.getByText("OpenAI")).toBeDefined());
+
+    fireEvent.change(screen.getByLabelText(/Connection type/i), {
+      target: {value: "openai_compatible"},
+    });
+    fireEvent.change(screen.getByLabelText("Connection name"), {target: {value: "Local"}});
+    fireEvent.change(screen.getByLabelText("Base URL"), {target: {value: "https://g.example/v1"}});
+    expect(screen.getByLabelText("API key (optional)")).toBeDefined();
+    expect(screen.getByLabelText("Base URL")).toHaveAccessibleDescription(/ALLOW_PRIVATE_ENDPOINTS=true/);
+    fireEvent.click(screen.getByRole("button", {name: /Save connection/i}));
+    expect(await screen.findByRole("button", {name: "Verifying…"})).toBeDefined();
+  });
+
+  it("shows why removing a connection failed", async () => {
+    routeApi();
+    const route = mockedApi.getMockImplementation()!;
+    mockedApi.mockImplementation((path: string, init?: RequestInit) =>
+      init?.method === "DELETE" ? Promise.reject(new Error("Connection is in use")) : route(path, init),
+    );
+    render(<SettingsPanel workspaceId="ws-1" />);
+
+    fireEvent.click(await screen.findByRole("button", {name: "Remove OpenAI"}));
+    expect(await screen.findByText("Connection is in use")).toBeDefined();
+  });
 });

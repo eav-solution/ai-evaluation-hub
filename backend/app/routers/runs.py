@@ -5,8 +5,8 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, ValidationError, model_validator
-from sqlalchemy import and_, func, literal, or_, text
-from sqlalchemy.dialects.postgresql import JSONPATH
+from sqlalchemy import String, and_, bindparam, func, literal, or_, text
+from sqlalchemy.dialects.postgresql import ARRAY, JSONPATH
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, defer
 
@@ -129,6 +129,8 @@ def _run_out(row: Run, summaries: list[RunSummary] | None = None) -> dict:
                 "p50": item.p50,
                 "pass_rate": item.pass_rate,
                 "threshold": item.threshold,
+                "scored_count": item.scored_count,
+                "errored_count": item.errored_count,
             }
             for item in summaries or []
         ],
@@ -149,6 +151,10 @@ def _get_run(
     if row is None:
         raise HTTPException(status_code=404, detail="Run not found")
     return row
+
+
+def _a(word: str) -> str:
+    return "an" if word[:1] in set("aeiou") else "a"
 
 
 def _validate_metric_selection(
@@ -205,7 +211,7 @@ def _validate_metric_selection(
         field = sorted(missing_sample_fields)[0]
         raise HTTPException(
             status_code=422,
-            detail=f"{sample_kind} samples need a {field} column",
+            detail=f"{sample_kind} samples need {_a(field)} {field} column",
         )
 
     resource_roles: set[ResourceRole] = set()
@@ -215,7 +221,7 @@ def _validate_metric_selection(
             field = sorted(missing)[0]
             raise HTTPException(
                 status_code=422,
-                detail=f"{adapter.display_name} needs a {field} column",
+                detail=f"{adapter.display_name} needs {_a(field)} {field} column",
             )
         resource_roles.update(adapter.resources(config))
 
@@ -245,7 +251,10 @@ def create_run(
     if sample_kind == "multimodal" and body.mode == "endpoint":
         raise HTTPException(
             status_code=422,
-            detail="Multimodal runs support static datasets and ingestion",
+            detail=(
+                "Multimodal metrics cannot call a live endpoint: "
+                "use Dataset answers instead"
+            ),
         )
 
     if sample_kind == "conversation":
@@ -265,12 +274,13 @@ def create_run(
         if body.mode == "static" and "actual_output" not in dataset.schema_map:
             raise HTTPException(
                 status_code=422,
-                detail="Static runs need an actual_output column mapping",
+                detail="Runs on Dataset answers need an actual_output column mapping",
             )
     if body.mode == "endpoint":
         if body.endpoint_config is None:
             raise HTTPException(
-                status_code=422, detail="Endpoint runs need endpoint_config"
+                status_code=422,
+                detail="Live endpoint runs need the endpoint's URL and request settings",
             )
         per_turn = [
             adapter.display_name
@@ -471,16 +481,28 @@ def _result_out(item: RunResult) -> dict:
 _ROW_FAILED = text(
     "jsonb_path_exists(run_results.scores, '$.* ? (@.error != null || @.passed == false)')"
 )
-# Score histogram over every scored metric of the run: five 0.2-wide buckets.
+# Histogram of every metric score of the run (rows x metrics), five 0.2-wide
+# buckets where higher is better: lower-is-better scores count as 1 - score,
+# as the report's quality chart shows them. Numeric, not float, so 1 - 0.8
+# lands on the 0.2 edge exactly.
 _SCORE_BUCKETS = text(
     """
-    SELECT GREATEST(LEAST(FLOOR((s.value->>'score')::float * 5), 4), 0)::int, COUNT(*)
+    SELECT GREATEST(LEAST(FLOOR(
+             CASE WHEN s.key = ANY(:lower_is_better)
+                  THEN 1 - (s.value->>'score')::numeric
+                  ELSE (s.value->>'score')::numeric END * 5
+           ), 4), 0)::int, COUNT(*)
     FROM run_results r, jsonb_each(r.scores) AS s
     WHERE r.run_id = :run_id AND r.workspace_id = :workspace_id
       AND jsonb_typeof(s.value->'score') = 'number'
     GROUP BY 1
     """
-)
+).bindparams(bindparam("lower_is_better", type_=ARRAY(String)))
+_LOWER_IS_BETTER = [
+    key
+    for key, metric in METRICS.items()
+    if metric.info.get("score_direction") == "lower_is_better"
+]
 
 
 @router.get("/{run_id}/results")
@@ -495,6 +517,13 @@ def list_results(
 ) -> dict:
     """One page of rows without their heavy details (trace, conversation)."""
     row = _get_run(run_id, ws.id, db)
+    run_metric_keys = [item["key"] for item in row.metric_config["metrics"]]
+    if sort and sort not in run_metric_keys:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Cannot sort by '{sort}': choose one of this run's metrics "
+            f"({', '.join(run_metric_keys)})",
+        )
     has_details = and_(
         func.jsonb_typeof(RunResult.details) == "object",
         RunResult.details != {},
@@ -517,7 +546,12 @@ def list_results(
     ).order_by(*order).limit(limit).offset(offset)
     buckets = [0] * 5
     for bucket, count in db.execute(
-        _SCORE_BUCKETS, {"run_id": row.id, "workspace_id": ws.id}
+        _SCORE_BUCKETS,
+        {
+            "run_id": row.id,
+            "workspace_id": ws.id,
+            "lower_is_better": _LOWER_IS_BETTER,
+        },
     ):
         buckets[bucket] = count
     return {
@@ -623,7 +657,7 @@ def cancel_run(
     ws: Workspace = Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict:
-    from app.tasks import interrupt_in_flight
+    from app.tasks import interrupt_in_flight, write_summaries
 
     # The row lock orders this against the worker's own guarded commits.
     row = _get_run(run_id, ws.id, db, for_update=True)
@@ -640,7 +674,10 @@ def cancel_run(
     )
     for result in in_flight:
         interrupt_in_flight(result)
+    # Every stored row is now final: count them all and summarize them.
+    row.progress_done = len(write_summaries(db, row))
     row.status = "cancelled"
     row.finished_at = datetime.now(timezone.utc)
     db.commit()
-    return _run_out(row)
+    summaries = db.query(RunSummary).filter_by(run_id=row.id).all()
+    return _run_out(row, summaries)

@@ -54,14 +54,32 @@ def _make_metric(name: str, judge: JudgeConfig | None, config: dict | None = Non
 
 
 def _both_ratings(metric):
-    """Context Relevance averages two judge ratings but upstream keeps the
-    score when one of them failed; a half-judged row must not pass."""
+    """Context Relevancy averages two judge ratings but upstream keeps the
+    score when one of them failed, and swallows the judge's error; a
+    half-judged row must not pass, and its error must say why."""
+    errors: list[Exception] = []
+    agenerate = metric.llm.agenerate
+
+    async def recording(*args, **kwargs):
+        try:
+            return await agenerate(*args, **kwargs)
+        except Exception as exc:
+            errors.append(exc)
+            raise
 
     def average(first: float, second: float) -> float:
         if isnan(first) or isnan(second):
-            raise ValueError("Context relevance judge did not return both ratings")
+            cause = (
+                f"the judge call failed: {errors[-1]}"
+                if errors
+                else "the judge gave a rating outside 0-2"
+            )
+            raise ValueError(
+                f"Context relevancy judge did not return both ratings; {cause}"
+            )
         return (first + second) / 2.0
 
+    metric.llm.agenerate = recording
     metric._average_scores = average
     return metric
 
@@ -113,24 +131,22 @@ def _tool_call_inputs(row) -> dict:
     }
 
 
-def _factual_correctness_inputs(row) -> dict:
-    if row.expected_output is None:
-        raise ValueError("Factual correctness needs an expected output")
-    return {"response": row.actual_output, "reference": row.expected_output}
+def _reference(row, label: str) -> str:
+    # A blank cell is no reference; a judge must not grade against "".
+    if not (row.expected_output or "").strip():
+        raise ValueError(f"{label} needs an expected output")
+    return row.expected_output
 
 
 def _reference_inputs(label: str):
     def inputs(row) -> dict:
-        if not row.expected_output:
-            raise ValueError(f"{label} needs an expected output")
-        return {"response": row.actual_output, "reference": row.expected_output}
+        return {"response": row.actual_output, "reference": _reference(row, label)}
 
     return inputs
 
 
 def _noise_sensitivity_inputs(row) -> dict:
-    if not row.expected_output:
-        raise ValueError("Noise sensitivity needs an expected output")
+    _reference(row, "Noise sensitivity")
     if not row.retrieval_contexts:
         raise ValueError("Noise sensitivity needs retrieval contexts")
     return {
@@ -180,15 +196,15 @@ _INPUTS = {
     },
     "context_precision": lambda row: {
         "user_input": row.input,
-        "reference": row.expected_output,
+        "reference": _reference(row, "Context precision"),
         "retrieved_contexts": row.retrieval_contexts,
     },
     "context_recall": lambda row: {
         "user_input": row.input,
-        "reference": row.expected_output,
+        "reference": _reference(row, "Context recall"),
         "retrieved_contexts": row.retrieval_contexts,
     },
-    "factual_correctness": _factual_correctness_inputs,
+    "factual_correctness": _reference_inputs("Factual correctness"),
     "tool_call_f1": _tool_call_inputs,
     "noise_sensitivity": _noise_sensitivity_inputs,
     "semantic_similarity": _reference_inputs("Semantic similarity"),
@@ -215,6 +231,10 @@ def score_metric(
         value = round(float(result.value), 9)
         if name == "instance_rubrics":
             value = _rubric_score(value)
+        elif name == "semantic_similarity":
+            # Raw cosine can dip below 0 for opposed meanings; the metric's
+            # documented range is 0-1, so that is simply no similarity.
+            value = max(value, 0.0)
     except Exception as exc:
         # The judge was already paid for: a bad answer keeps its usage.
         raise MetricScoringError(

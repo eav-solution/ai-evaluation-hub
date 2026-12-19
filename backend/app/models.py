@@ -232,12 +232,16 @@ class RunSummary(Base):
     )
     run_id: Mapped[str] = mapped_column(ForeignKey("runs.id"), primary_key=True)
     metric_key: Mapped[str] = mapped_column(String(100), primary_key=True)
-    mean: Mapped[float] = mapped_column(Float)
-    min: Mapped[float] = mapped_column(Float)
-    max: Mapped[float] = mapped_column(Float)
-    p50: Mapped[float] = mapped_column(Float)
+    # Null when no row was scored for the metric; the counts still say why.
+    mean: Mapped[float | None] = mapped_column(Float, nullable=True)
+    min: Mapped[float | None] = mapped_column(Float, nullable=True)
+    max: Mapped[float | None] = mapped_column(Float, nullable=True)
+    p50: Mapped[float | None] = mapped_column(Float, nullable=True)
     pass_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
     threshold: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Rows with a score, and stored rows without one. Null on older summaries.
+    scored_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    errored_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class Document(Base):

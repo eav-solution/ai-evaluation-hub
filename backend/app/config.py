@@ -51,4 +51,9 @@ class Settings(BaseSettings):
         return value
 
 
+def mib(size: int) -> str:
+    """A byte limit as users read it: 52428800 -> '50 MiB'."""
+    return f"{size / 1048576:g} MiB"
+
+
 settings = Settings()

@@ -1,6 +1,6 @@
 "use client";
 
-import {useState} from "react";
+import {useId, useState} from "react";
 
 import type {Metric} from "@/lib/types";
 
@@ -10,6 +10,8 @@ type SchemaProperty = {
   description?: string;
   minimum?: number;
   maximum?: number;
+  exclusiveMinimum?: number;
+  exclusiveMaximum?: number;
   enum?: string[];
   items?: SchemaProperty;
   anyOf?: SchemaProperty[];
@@ -25,6 +27,18 @@ function fieldLabel(name: string, property: SchemaProperty) {
   return property.title ?? name.replaceAll("_", " ").replace(/^./, (value) => value.toUpperCase());
 }
 
+// The same bounds the backend enforces, so a bad number is caught before a 422.
+function numberError(value: number, property: SchemaProperty): string | undefined {
+  if (property.type === "integer" && !Number.isInteger(value)) return "Enter a whole number.";
+  if (property.minimum !== undefined && value < property.minimum) return `Enter ${property.minimum} or more.`;
+  if (property.exclusiveMinimum !== undefined && value <= property.exclusiveMinimum)
+    return `Enter more than ${property.exclusiveMinimum}.`;
+  if (property.maximum !== undefined && value > property.maximum) return `Enter ${property.maximum} or less.`;
+  if (property.exclusiveMaximum !== undefined && value >= property.exclusiveMaximum)
+    return `Enter less than ${property.exclusiveMaximum}.`;
+  return undefined;
+}
+
 export function MetricConfigForm({
   metric,
   value,
@@ -36,6 +50,7 @@ export function MetricConfigForm({
   onChange: (value: Record<string, unknown>) => void;
   onValidityChange: (valid: boolean) => void;
 }) {
+  const formId = useId();
   const schema = metric.config_schema as {
     properties?: Record<string, SchemaProperty>;
   };
@@ -47,7 +62,7 @@ export function MetricConfigForm({
         .map(([name]) => [name, JSON.stringify(value[name] ?? {}, null, 2)]),
     ),
   );
-  const [jsonErrors, setJsonErrors] = useState<Record<string, boolean>>({});
+  const [errors, setErrors] = useState<Record<string, string | undefined>>({});
   // Raw text of list fields, so typing a newline is not trimmed away mid-edit.
   const [listDrafts, setListDrafts] = useState<Record<string, string>>({});
 
@@ -55,20 +70,40 @@ export function MetricConfigForm({
     onChange({...value, [name]: next});
   }
 
+  function setError(name: string, message: string | undefined) {
+    const next = {...errors, [name]: message};
+    setErrors(next);
+    onValidityChange(!Object.values(next).some(Boolean));
+  }
+
   return (
     <div className="metric-config-form">
       {Object.entries(properties).map(([name, rawProperty]) => {
         const property = resolvedProperty(rawProperty);
         const label = fieldLabel(name, property);
+        const helpId = `${formId}-${name}-help`;
+        // aria-label keeps the field's name to its label; the help is its description.
+        const described = {
+          "aria-label": label,
+          "aria-describedby": property.description ? helpId : undefined,
+        };
+        const help = property.description && (
+          <small id={helpId} className="muted">
+            {property.description}
+          </small>
+        );
+        const error = errors[name] && <span className="config-error">{errors[name]}</span>;
         if (property.type === "boolean") {
           return (
             <label className="config-checkbox" key={name}>
               <input
                 type="checkbox"
+                {...described}
                 checked={Boolean(value[name])}
                 onChange={(event) => update(name, event.target.checked)}
               />
               {label}
+              {help}
             </label>
           );
         }
@@ -78,14 +113,38 @@ export function MetricConfigForm({
               {label}
               <input
                 type="number"
-                min={property.minimum}
-                max={property.maximum}
+                {...described}
+                min={property.minimum ?? property.exclusiveMinimum}
+                max={property.maximum ?? property.exclusiveMaximum}
                 step={property.type === "integer" ? 1 : "any"}
                 value={value[name] === undefined || value[name] === null ? "" : String(value[name])}
-                onChange={(event) =>
-                  update(name, event.target.value === "" ? undefined : Number(event.target.value))
-                }
+                onChange={(event) => {
+                  const next = event.target.value === "" ? undefined : Number(event.target.value);
+                  setError(name, next === undefined ? undefined : numberError(next, property));
+                  update(name, next);
+                }}
               />
+              {help}
+              {error}
+            </label>
+          );
+        }
+        if (property.enum) {
+          return (
+            <label key={name}>
+              {label}
+              <select
+                {...described}
+                value={String(value[name] ?? property.enum[0])}
+                onChange={(event) => update(name, event.target.value)}
+              >
+                {property.enum.map((option) => (
+                  <option key={option} value={option}>
+                    {option}
+                  </option>
+                ))}
+              </select>
+              {help}
             </label>
           );
         }
@@ -95,6 +154,7 @@ export function MetricConfigForm({
               {label}
               <select
                 multiple
+                {...described}
                 value={(value[name] as string[] | undefined) ?? []}
                 onChange={(event) =>
                   update(
@@ -109,6 +169,7 @@ export function MetricConfigForm({
                   </option>
                 ))}
               </select>
+              {help}
             </label>
           );
         }
@@ -117,6 +178,7 @@ export function MetricConfigForm({
             <label key={name}>
               {label}
               <textarea
+                {...described}
                 value={listDrafts[name] ?? ((value[name] as string[] | undefined) ?? []).join("\n")}
                 onChange={(event) => {
                   const draft = event.target.value;
@@ -130,6 +192,7 @@ export function MetricConfigForm({
                   );
                 }}
               />
+              {help}
             </label>
           );
         }
@@ -138,6 +201,7 @@ export function MetricConfigForm({
             <label key={name}>
               {label} <small>Advanced JSON</small>
               <textarea
+                {...described}
                 aria-label={`${label} Advanced JSON`}
                 value={jsonDrafts[name] ?? "{}"}
                 onChange={(event) => {
@@ -145,18 +209,15 @@ export function MetricConfigForm({
                   setJsonDrafts((current) => ({...current, [name]: draft}));
                   try {
                     const parsed = JSON.parse(draft);
-                    const nextErrors = {...jsonErrors, [name]: false};
-                    setJsonErrors(nextErrors);
-                    onValidityChange(!Object.values(nextErrors).some(Boolean));
+                    setError(name, undefined);
                     update(name, parsed);
                   } catch {
-                    const nextErrors = {...jsonErrors, [name]: true};
-                    setJsonErrors(nextErrors);
-                    onValidityChange(false);
+                    setError(name, "Enter valid JSON.");
                   }
                 }}
               />
-              {jsonErrors[name] && <span className="config-error">Enter valid JSON.</span>}
+              {help}
+              {error}
             </label>
           );
         }
@@ -164,9 +225,13 @@ export function MetricConfigForm({
           <label key={name}>
             {label}
             <input
+              {...described}
               value={String(value[name] ?? "")}
-              onChange={(event) => update(name, event.target.value)}
+              // Cleared: leave the field out so the backend default or its
+              // own "required" message applies, not a 422 for "".
+              onChange={(event) => update(name, event.target.value === "" ? undefined : event.target.value)}
             />
+            {help}
           </label>
         );
       })}

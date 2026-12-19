@@ -219,6 +219,29 @@ export function groupByReleaseYear(models: ModelRecord[]): Array<{year: string; 
     .map(([year, yearModels]) => ({year, models: yearModels}));
 }
 
+/**
+ * The Models selector: "current" = current models, "all" = current + older, a year = current + older
+ * models released that year. A year the given models no longer have falls back to the newest year left.
+ */
+export function selectModelSet(models: ModelRecord[], modelSet: string) {
+  const current = models.filter((model) => !isArchived(model));
+  const older = sortByReleaseDateDesc(models.filter(isArchived));
+  const olderGroups = groupByReleaseYear(older);
+  const selection = modelSet === "current" || modelSet === "all" || olderGroups.some((group) => group.year === modelSet)
+    ? modelSet
+    : olderGroups[0]?.year ?? "current";
+  const shownOlder = selection === "current" ? [] : selection === "all" ? older : older.filter((model) => releaseYear(model) === selection);
+  return {current, older, olderGroups, selection, included: [...current, ...shownOlder]};
+}
+
+/** A private result whose setup has this detail is listed without a rank; the detail's value says why. */
+export const NOT_RANKED_LABEL = "Not ranked";
+
+/** Digits after the decimal point, as recorded (0 for whole numbers). */
+export function fractionDigits(value: number): number {
+  return String(value).split(".")[1]?.length ?? 0;
+}
+
 export function benchmarksWithResults(
   benchmarks: BenchmarkDefinition[],
   pairs: Array<{modelId: string; benchmarkId: string}>,

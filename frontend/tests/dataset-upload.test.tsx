@@ -69,6 +69,28 @@ describe("DatasetUpload staging", () => {
     await screen.findByRole("button", {name: "Upload 1 file"});
   });
 
+  it("explains why a file cannot be uploaded", async () => {
+    const user = userEvent.setup();
+    render(<DatasetUpload workspaceId="w1" onComplete={() => {}} />);
+
+    const big = csvFile("big.csv", 1);
+    Object.defineProperty(big, "size", {value: 50 * 1024 * 1024 + 1});
+    await user.upload(filePicker(), [
+      big,
+      new File(['{"input": "q"}'], "object.json", {type: "application/json"}),
+      new File(["{not json"], "broken.json", {type: "application/json"}),
+    ]);
+
+    const row = (name: string) =>
+      within(screen.getByText(name).closest(".staged-row") as HTMLElement);
+    expect(await row("big.csv").findByText("Larger than the 50 MiB limit")).toBeInTheDocument();
+    expect(
+      await row("object.json").findByText("A JSON dataset must be an array of records"),
+    ).toBeInTheDocument();
+    expect(await row("broken.json").findByText("Not valid JSON")).toBeInTheDocument();
+    expect(screen.getByRole("button", {name: "Upload 0 files"})).toBeDisabled();
+  });
+
   it("counts skipped unsupported files instead of staging them", async () => {
     const user = userEvent.setup();
     render(<DatasetUpload workspaceId="w1" onComplete={() => {}} />);

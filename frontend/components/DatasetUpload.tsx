@@ -10,6 +10,7 @@ import {
   detectFormat,
   isSupportedFile,
   MAX_ROWS,
+  MAX_UPLOAD_BYTES,
   stripExtension,
   type StagedFormat,
 } from "@/lib/dataset-staging";
@@ -195,20 +196,30 @@ export function DatasetUpload({
           setRows((current) =>
             current.map((item) =>
               item.id === row.id && item.status === "staged"
-                ? {...item, records, error: records > MAX_ROWS ? "Exceeds 5,000 rows" : null}
+                ? {
+                    ...item,
+                    records,
+                    error: records > MAX_ROWS ? `Exceeds ${MAX_ROWS.toLocaleString("en-US")} rows` : null,
+                  }
                 : item,
             ),
           );
         })
-        .catch(() =>
+        .catch((reason) => {
+          // JSON.parse throws SyntaxError; countRecords throws a readable Error;
+          // a failed file read is a DOMException.
+          const error =
+            reason instanceof SyntaxError
+              ? "Not valid JSON"
+              : reason instanceof Error && reason.name === "Error"
+                ? reason.message
+                : "Could not read this file";
           setRows((current) =>
             current.map((item) =>
-              item.id === row.id && item.status === "staged"
-                ? {...item, error: "Could not read this file"}
-                : item,
+              item.id === row.id && item.status === "staged" ? {...item, error} : item,
             ),
-          ),
-        );
+          );
+        });
     }
   }, [rows]);
 
@@ -239,7 +250,10 @@ export function DatasetUpload({
         format: detectFormat(file.name) as StagedFormat,
         name: stripExtension(file.name),
         records: null,
-        error: null,
+        error:
+          file.size > MAX_UPLOAD_BYTES
+            ? `Larger than the ${MAX_UPLOAD_BYTES / 1024 / 1024} MiB limit`
+            : null,
         status: "staged",
       }));
       return [...current, ...added];
@@ -343,7 +357,10 @@ export function DatasetUpload({
         >
           <span className="upload-icon" aria-hidden="true">↑</span>
           <strong>Drag and drop files or folders</strong>
-          <p className="muted">or click to browse · CSV, JSON, JSONL · up to 5,000 rows each</p>
+          <p className="muted">
+            or click to browse · CSV, JSON, JSONL · up to {MAX_ROWS.toLocaleString("en-US")} rows and{" "}
+            {MAX_UPLOAD_BYTES / 1024 / 1024} MiB each
+          </p>
         </div>
       )}
       <input
@@ -389,7 +406,7 @@ export function DatasetUpload({
                     : row.error ??
                       (row.records === null
                         ? "Counting records…"
-                        : `${row.records} record${row.records === 1 ? "" : "s"}`)}
+                        : `${row.records.toLocaleString("en-US")} record${row.records === 1 ? "" : "s"}`)}
                 </small>
               </span>
               {row.status === "uploaded" && row.needsMapping && (
@@ -398,6 +415,7 @@ export function DatasetUpload({
               {row.status === "uploaded" && row.dataset && (
                 <button
                   type="button"
+                  aria-expanded={mapperRowId === row.id}
                   onClick={() =>
                     setMapperRowId((current) => (current === row.id ? null : row.id))
                   }

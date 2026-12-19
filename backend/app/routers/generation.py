@@ -296,16 +296,16 @@ def update_record(
         raise HTTPException(status_code=404, detail="Record not found")
     if body.question is not None:
         if not body.question.strip():
-            raise HTTPException(status_code=422, detail="question cannot be empty")
+            raise HTTPException(status_code=422, detail="Question cannot be empty")
         record.question = body.question.strip()
     if body.answer is not None:
         if not body.answer.strip():
-            raise HTTPException(status_code=422, detail="answer cannot be empty")
+            raise HTTPException(status_code=422, detail="Answer cannot be empty")
         record.answer = body.answer.strip()
     if body.contexts is not None:
         cleaned = [item.strip() for item in body.contexts if item.strip()]
         if not cleaned:
-            raise HTTPException(status_code=422, detail="contexts cannot be empty")
+            raise HTTPException(status_code=422, detail="Contexts cannot be empty")
         record.contexts = cleaned
     if body.deleted is not None:
         record.deleted = body.deleted

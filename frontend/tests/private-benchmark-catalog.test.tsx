@@ -40,34 +40,46 @@ async function renderLoaded() {
 }
 
 const cell = (name: RegExp | string) => screen.getByRole("button", {name}).closest("li") as HTMLElement;
+const modelOptions = () => within(screen.getByLabelText("Models")).getAllByRole("option").map((option) => option.textContent);
+const ranks = (card: HTMLElement) => within(card).getAllByRole("listitem").map((row) => row.querySelector(".leaderboard-rank")?.textContent);
 
 describe("PrivateBenchmarkCatalog", () => {
-  it("shows loading, then a card per benchmark with one ranked row per configuration", async () => {
+  it("shows loading, then a card per benchmark with one ranked row per current-model configuration", async () => {
     render(<PrivateBenchmarkCatalog />);
     expect(screen.getByText("Loading private benchmarks…")).toBeInTheDocument();
     const card = await screen.findByRole("article", {name: /MMLU-Pro/});
     expect(api).toHaveBeenCalledWith("/api/model-benchmarks");
     expect(api).toHaveBeenCalledWith("/api/model-benchmarks/private");
+    expect(screen.getByText("Last updated: 2026-12-05")).toBeInTheDocument();
 
     const rows = within(card).getAllByRole("listitem");
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(3);
     expect(rows[0]).toHaveTextContent("GPT Test Frontier · BF16 reference");
-    expect(rows[0]).toHaveTextContent("BF16");
     expect(rows[1]).toHaveTextContent("GPT Test Frontier · FP8 vLLM");
-    expect(rows[1]).toHaveTextContent("FP8");
-    expect(rows[3]).toHaveTextContent("GPT Test Lite · INT4");
+    expect(rows[2]).toHaveTextContent("GPT Test Lite · INT4");
   });
 
-  it("ranks best first with ties sharing a rank", async () => {
+  it("ranks best first with ties sharing a rank, older-model configurations included with Current + older", async () => {
+    const user = userEvent.setup();
     const card = await renderLoaded();
-    const rows = within(card).getAllByRole("listitem");
-    expect(rows.map((row) => row.querySelector(".leaderboard-rank")?.textContent)).toEqual(["1", "1", "3", "4"]);
-    expect(rows[2]).toHaveTextContent("GPT Old Frontier · FP16");
+    expect(ranks(card)).toEqual(["1", "1", "3"]);
+
+    await user.selectOptions(screen.getByLabelText("Models"), "all");
+    const allCard = screen.getByRole("article", {name: /MMLU-Pro/});
+    expect(ranks(allCard)).toEqual(["1", "1", "3", "4"]);
+    expect(within(allCard).getAllByRole("listitem")[2]).toHaveTextContent("GPT Old Frontier · FP16");
   });
 
-  it("puts the full label in a title for truncation", async () => {
+  it("counts only models with private results and lists only their providers", async () => {
+    await renderLoaded();
+    expect(modelOptions()).toEqual(["Current (2)", "Current + older (3)", "2025 (1)"]);
+    expect(within(screen.getByLabelText("Provider")).getAllByRole("option").map((option) => option.textContent)).toEqual(["All providers", "OpenAI"]);
+  });
+
+  it("puts the full label in a data-tip tooltip", async () => {
     const card = await renderLoaded();
-    expect(within(card).getByTitle("GPT Test Lite · INT4")).toBeInTheDocument();
+    expect(within(card).getByText("GPT Test Lite · INT4").closest(".leaderboard-label")).toHaveAttribute("data-tip", "GPT Test Lite · INT4");
+    expect(card.querySelector(".leaderboard-rows [title]")).toBeNull();
   });
 
   it("shows the private value, the public score and signed delta, or Public —", async () => {
@@ -112,10 +124,31 @@ describe("PrivateBenchmarkCatalog", () => {
     expect(delta).toHaveClass("unfavorable");
   });
 
-  it("includes archived-model configurations with their public delta", async () => {
-    const card = await renderLoaded();
+  it("adds a chosen year's older-model configurations to the current ones, with their public delta", async () => {
+    const user = userEvent.setup();
+    await renderLoaded();
+    expect(screen.queryByText(/GPT Old Frontier/)).toBeNull();
+
+    await user.selectOptions(screen.getByLabelText("Models"), "2025");
+    const card = screen.getByRole("article", {name: /MMLU-Pro/});
+    expect(within(card).getAllByRole("listitem")).toHaveLength(4);
     const row = within(card).getByText(/GPT Old Frontier/).closest("li") as HTMLElement;
     expect(within(row).getByText(/Public 70/)).toHaveTextContent("(+1.0)");
+  });
+
+  it("lists a Not ranked result after the ranked rows, without a rank and with its reason", async () => {
+    mockApi({
+      ...privateCatalog,
+      results: privateCatalog.results.map((r) => (r.configuration_id === "lite-int4" && r.benchmark_id === "mmlu-pro"
+        ? {...r, value: 99, setup: [{label: "Not ranked", value: "Subset, different scoring"}]}
+        : r)),
+    });
+    const card = await renderLoaded();
+    const rows = within(card).getAllByRole("listitem");
+    expect(ranks(card)).toEqual(["1", "1", "—Not ranked"]);
+    expect(within(rows[2].querySelector(".leaderboard-rank") as HTMLElement).getByText("Not ranked")).toHaveClass("sr-only");
+    expect(rows[2]).toHaveTextContent("GPT Test Lite · INT4");
+    expect(rows[2]).toHaveTextContent("Not ranked: Subset, different scoring");
   });
 
   it("marks an archived benchmark card with Archived", async () => {
@@ -134,19 +167,25 @@ describe("PrivateBenchmarkCatalog", () => {
     expect(screen.queryByRole("article", {name: /MMLU-Pro/})).toBeNull();
   });
 
-  it("filters by provider and search", async () => {
+  it("searches the model name and the configuration label", async () => {
     const user = userEvent.setup();
     await renderLoaded();
-    await user.type(screen.getByLabelText("Search full model name"), "lite");
+    await user.type(screen.getByLabelText("Search model or configuration"), "lite");
     expect(screen.queryByText(/FP8 vLLM/)).toBeNull();
     expect(screen.getAllByText(/GPT Test Lite · INT4/).length).toBeGreaterThan(0);
+
+    await user.clear(screen.getByLabelText("Search model or configuration"));
+    await user.type(screen.getByLabelText("Search model or configuration"), "fp8");
+    const card = screen.getByRole("article", {name: /MMLU-Pro/});
+    expect(within(card).getAllByRole("listitem").map((row) => row.querySelector(".leaderboard-label")?.textContent)).toEqual(["GPT Test Frontier · FP8 vLLM"]);
+    expect(modelOptions()[0]).toBe("Current (1)");
   });
 
   it("shows the whole-view empty state when no configuration matches the filters", async () => {
     const user = userEvent.setup();
     await renderLoaded();
-    await user.type(screen.getByLabelText("Search full model name"), "zzzz");
-    expect(screen.getByRole("status")).toHaveTextContent("No models match these filters");
+    await user.type(screen.getByLabelText("Search model or configuration"), "zzzz");
+    expect(screen.getByRole("status")).toHaveTextContent("No private results for these filters");
   });
 
   it("shows the empty state when there are no results", async () => {

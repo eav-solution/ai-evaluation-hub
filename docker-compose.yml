@@ -28,12 +28,16 @@ x-app-settings: &app-settings
 
 services:
   web:
-    build: ./frontend
+    build:
+      context: ./frontend
+      # The /api rewrite target is fixed when the image is built (Next.js
+      # writes rewrites into the build output), so it is a build argument.
+      args:
+        API_INTERNAL_URL: http://api:8000
     ports:
       - "${WEB_PORT:-3000}:3000"
     restart: unless-stopped
     environment:
-      API_INTERNAL_URL: http://api:8000
       HOSTNAME: "0.0.0.0"
       PORT: "3000"
     depends_on:
@@ -69,8 +73,9 @@ services:
       - redisdata:/data
 
   minio:
-    # minio/minio đã bị xoá khỏi Docker Hub (09/2026) + quay.io chặn anon (09/2026)
-    # → dùng bản Bitnami legacy (MinIO 2025.5.24), chạy root vì /data do volume mount
+    # minio/minio was removed from Docker Hub and quay.io stopped anonymous
+    # pulls (both 09/2026), so this uses the Bitnami legacy image (MinIO
+    # 2025.5.24). It runs as root because /data is a mounted volume.
     image: bitnamilegacy/minio:latest
     user: root
     command: server /data --console-address ":9001"
@@ -102,7 +107,7 @@ services:
       <<: *app-settings
       DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/evalhub
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (openssl rand -hex 32)}
-      FERNET_KEY: ${FERNET_KEY:-}
+      FERNET_KEY: ${FERNET_KEY:?Set FERNET_KEY in .env (see README)}
       S3_ENDPOINT_URL: http://minio:9000
       AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minio}
       AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minio-secret}
@@ -128,7 +133,7 @@ services:
       <<: *app-settings
       DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/evalhub
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (openssl rand -hex 32)}
-      FERNET_KEY: ${FERNET_KEY:-}
+      FERNET_KEY: ${FERNET_KEY:?Set FERNET_KEY in .env (see README)}
       S3_ENDPOINT_URL: http://minio:9000
       AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minio}
       AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minio-secret}
@@ -153,7 +158,7 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/evalhub
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (openssl rand -hex 32)}
-      FERNET_KEY: ${FERNET_KEY:-}
+      FERNET_KEY: ${FERNET_KEY:?Set FERNET_KEY in .env (see README)}
       S3_ENDPOINT_URL: http://minio:9000
       AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minio}
       AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minio-secret}
@@ -172,4 +177,3 @@ volumes:
   pgdata:
   miniodata:
   redisdata:
-  frontend_node_modules:

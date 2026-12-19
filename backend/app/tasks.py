@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from statistics import fmean, median
 
+from pydantic import ValidationError
 from sqlalchemy import update
 from sqlalchemy.orm import defer
 
@@ -250,32 +251,72 @@ def _validated_metric_configs(run: Run) -> list[dict]:
 def _summarize(
     db, run: Run, results: list[RunResult], metric_configs: list[dict]
 ) -> None:
+    """One summary per metric over every stored row, scored or not.
+
+    Rows without a score (row errors, metric errors, interrupted work) count
+    as errored, so a mean over 5 of 100 rows says so instead of passing for
+    the whole run. Pass rate stays passed / scored."""
+    if not results:
+        return
     for config in metric_configs:
-        values = [
-            result.scores[config["key"]]["score"]
+        key = config["key"]
+        scored = [
+            score
             for result in results
-            if result.scores.get(config["key"], {}).get("score") is not None
+            if (score := (result.scores or {}).get(key, {})).get("score") is not None
         ]
-        if not values:
-            continue
-        passed = [
-            result.scores[config["key"]]["passed"]
-            for result in results
-            if result.scores.get(config["key"], {}).get("passed") is not None
-        ]
+        values = [score["score"] for score in scored]
+        passed = [score["passed"] for score in scored if score.get("passed") is not None]
         db.add(
             RunSummary(
                 workspace_id=run.workspace_id,
                 run_id=run.id,
-                metric_key=config["key"],
-                mean=fmean(values),
-                min=min(values),
-                max=max(values),
-                p50=median(values),
+                metric_key=key,
+                mean=fmean(values) if values else None,
+                min=min(values, default=None),
+                max=max(values, default=None),
+                p50=median(values) if values else None,
                 pass_rate=fmean(passed) if passed else None,
-                threshold=effective_threshold(config["key"], config),
+                threshold=effective_threshold(key, config),
+                scored_count=len(values),
+                errored_count=len(results) - len(values),
             )
         )
+
+
+def write_summaries(
+    db, run: Run, metric_configs: list[dict] | None = None
+) -> list[RunResult]:
+    """Replace the run's summaries with ones over the rows stored so far.
+
+    Completed, failed and cancelled runs all call it, so a partial run keeps
+    its numbers. Returns the stored rows."""
+    if metric_configs is None:
+        try:
+            metric_configs = _validated_metric_configs(run)
+        except ValueError:
+            # A metric left the registry: its rows cannot be summarized.
+            logger.warning("Run %s has metrics that no longer validate", run.id)
+            metric_configs = []
+    db.query(RunSummary).filter_by(run_id=run.id).delete()
+    results = (
+        db.query(RunResult)
+        .options(defer(RunResult.response_snapshot))
+        .filter_by(run_id=run.id)
+        .all()
+    )
+    _summarize(db, run, results, metric_configs)
+    return results
+
+
+def _error_text(exc: Exception) -> str:
+    """A row or metric error users can act on, without pydantic internals."""
+    if isinstance(exc, ValidationError):
+        return "; ".join(
+            f"{'.'.join(map(str, error['loc'])) or 'value'}: {error['msg']}"
+            for error in exc.errors(include_url=False)
+        )
+    return str(exc) or type(exc).__name__
 
 
 def _merge_usage(
@@ -771,7 +812,7 @@ def evaluate_run(run_id: str) -> None:
                                 row_index=index,
                                 input=_source_input(source, schema_map),
                                 scores={},
-                                error=str(exc),
+                                error=_error_text(exc),
                                 latency_ms=round(
                                     (time.perf_counter() - started) * 1000
                                 ),
@@ -811,7 +852,7 @@ def evaluate_run(run_id: str) -> None:
                                 )
                             except Exception as exc:
                                 result.in_progress = False
-                                result.error = redact_urls(str(exc))
+                                result.error = redact_urls(_error_text(exc))
                                 result.latency_ms = round(
                                     (time.perf_counter() - started) * 1000
                                 )
@@ -851,7 +892,7 @@ def evaluate_run(run_id: str) -> None:
                                         source_ref={"row_index": index},
                                     )
                                 except Exception as exc:
-                                    result.error = str(exc)
+                                    result.error = _error_text(exc)
                                 else:
                                     _write_result_sample(result, row)
                                     result.error = None
@@ -880,7 +921,7 @@ def evaluate_run(run_id: str) -> None:
                                 row_index=index,
                                 input=_source_input(source, schema_map),
                                 scores={},
-                                error=str(exc),
+                                error=_error_text(exc),
                                 latency_ms=round(
                                     (time.perf_counter() - started) * 1000
                                 ),
@@ -928,7 +969,7 @@ def evaluate_run(run_id: str) -> None:
                             "score": None,
                             "reason": None,
                             "passed": None,
-                            "error": str(exc),
+                            "error": _error_text(exc),
                             "in_progress": False,
                         }
                         result.scores = {
@@ -983,7 +1024,7 @@ def evaluate_run(run_id: str) -> None:
                                 "score": None,
                                 "reason": None,
                                 "passed": None,
-                                "error": str(exc),
+                                "error": _error_text(exc),
                                 "in_progress": False,
                             }
                             if isinstance(exc, MetricScoringError):
@@ -1009,14 +1050,7 @@ def evaluate_run(run_id: str) -> None:
 
         if not _lock_if_owner(db, run.id, attempt):
             return
-        db.query(RunSummary).filter_by(run_id=run.id).delete()
-        results = (
-            db.query(RunResult)
-            .options(defer(RunResult.response_snapshot))
-            .filter_by(run_id=run.id)
-            .all()
-        )
-        _summarize(db, run, results, metric_configs)
+        results = write_summaries(db, run, metric_configs)
         failed_rows = sum(result.error is not None for result in results)
         status = "failed" if failed_rows == len(results) else "completed"
         _finish_run(
@@ -1032,13 +1066,21 @@ def evaluate_run(run_id: str) -> None:
         )
     except Exception as exc:
         db.rollback()
+        try:
+            # Rows scored before the failure keep their summaries; they
+            # commit with the status below, or not at all.
+            if _lock_if_owner(db, run_id, attempt):
+                write_summaries(db, run)
+        except Exception:
+            db.rollback()
+            logger.exception("Could not summarize failed run %s", run_id)
         _finish_run(
             db,
             run_id,
             attempt,
             {
                 Run.status: "failed",
-                Run.error: str(exc),
+                Run.error: _error_text(exc),
                 Run.finished_at: datetime.now(timezone.utc),
                 Run.heartbeat_at: None,
             },
@@ -1229,6 +1271,7 @@ def generate_dataset(job_id: str) -> None:
         seen = {generation.normalize_question(question) for _, question in existing}
         next_index = max((index for index, _ in existing), default=-1) + 1
         unit_errors: list[dict] = list(job.unit_errors or [])
+        # Unit numbers in unit_errors are 1-based: users read them.
         for unit_number, unit in enumerate(units):
             if unit_number < resume_from:
                 continue
@@ -1260,7 +1303,7 @@ def generate_dataset(job_id: str) -> None:
                 db.rollback()
                 return
             if unit_error is not None:
-                unit_errors.append({"unit": unit_number, "error": unit_error})
+                unit_errors.append({"unit": unit_number + 1, "error": unit_error})
             else:
                 usable_items = items[: unit.quota]
                 if job.mode == "document":
@@ -1273,7 +1316,7 @@ def generate_dataset(job_id: str) -> None:
                         if job.mode == "document"
                         else "No records were generated"
                     )
-                    unit_errors.append({"unit": unit_number, "error": message})
+                    unit_errors.append({"unit": unit_number + 1, "error": message})
                 for item in usable_items:
                     key = generation.normalize_question(item.question)
                     if key in seen:

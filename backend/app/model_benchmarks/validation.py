@@ -10,6 +10,7 @@ from app.model_benchmarks.types import (
     PriceState,
     SourceReference,
     TokenPrice,
+    WeightsStatus,
 )
 
 
@@ -31,6 +32,14 @@ HISTORY_ONLY_PROVIDER_IDS: frozenset[str] = frozenset({"mistral", "cohere"})
 """Providers whose models appear only as archived history, outside the tier lineup."""
 HISTORY_START = date(2022, 11, 30)
 """ChatGPT's launch: no catalog model is released before this date."""
+REQUIRED_SETUP_LABELS: dict[str, frozenset[str]] = {
+    "osworld-2-1": frozenset({"Subset", "Scoring", "Harness"}),
+}
+"""Benchmarks whose rows mix subsets or scoring: every score must carry one of these setup labels."""
+SOURCE_DATE_EXEMPT_BENCHMARK_IDS: frozenset[str] = frozenset({"codeforces"})
+"""Benchmarks whose official source may postdate their first score: providers rated models against
+Codeforces contests before CodeElo (the cited source) standardized the method."""
+WEIGHTS_AVAILABILITY = frozenset({Availability.OFFICIAL_WEIGHTS, Availability.OFFICIAL_API_AND_WEIGHTS})
 
 
 def validate_catalog(catalog: ModelBenchmarkCatalog) -> None:
@@ -42,6 +51,8 @@ def validate_catalog(catalog: ModelBenchmarkCatalog) -> None:
     _validate_scores(catalog)
     _validate_pricing(catalog)
     _validate_source_dates(catalog)
+    _validate_benchmark_source_dates(catalog)
+    _validate_weights_status(catalog)
 
 
 def _validate_unique_ids(catalog: ModelBenchmarkCatalog) -> None:
@@ -186,6 +197,12 @@ def _validate_scores(catalog: ModelBenchmarkCatalog) -> None:
                 f"score source provider {score.source.provider_id!r} does not match "
                 f"scored model provider {model.provider_id!r}"
             )
+        required = REQUIRED_SETUP_LABELS.get(score.benchmark_id)
+        if required and not required & {detail.label for detail in score.setup}:
+            raise ValueError(
+                f"score for model {score.model_id!r} on benchmark {score.benchmark_id!r} "
+                f"must state one of {', '.join(sorted(required))} in its setup"
+            )
 
 
 def _validate_pricing(catalog: ModelBenchmarkCatalog) -> None:
@@ -248,6 +265,11 @@ def _validate_pricing_bands(model_id: str, pricing: ModelPricing) -> None:
             ("output", band.output),
         ):
             _validate_price_point(model_id, band.band_id, label, price, pricing)
+        cached, full = band.cached_input.usd_per_million, band.input.usd_per_million
+        if cached is not None and full is not None and cached > full:
+            raise ValueError(
+                f"model {model_id!r} cached input price in band {band.band_id!r} exceeds its input price"
+            )
 
 
 def _validate_reported_price(
@@ -294,6 +316,41 @@ def _validate_source_dates(catalog: ModelBenchmarkCatalog) -> None:
             raise ValueError(f"{location} source published date is after catalog verification date")
         if source.verified_at > catalog.last_verified_at:
             raise ValueError(f"{location} source verification date is after catalog verification date")
+        if source.published_at is not None and source.verified_at < source.published_at:
+            raise ValueError(f"{location} source verification date is before its published date")
+
+
+def _validate_benchmark_source_dates(catalog: ModelBenchmarkCatalog) -> None:
+    """A benchmark's official source cannot be published after a score that already used it."""
+    first_score: dict[str, date] = {}
+    for score in catalog.scores:
+        published = score.source.published_at
+        if published is not None and published < first_score.get(score.benchmark_id, date.max):
+            first_score[score.benchmark_id] = published
+    for benchmark in catalog.benchmarks:
+        published = benchmark.official_source.published_at
+        first = first_score.get(benchmark.id)
+        if (
+            published is not None
+            and first is not None
+            and published > first
+            and benchmark.id not in SOURCE_DATE_EXEMPT_BENCHMARK_IDS
+        ):
+            raise ValueError(
+                f"benchmark {benchmark.id!r} official source is published {published.isoformat()}, "
+                f"after its earliest score source ({first.isoformat()})"
+            )
+
+
+def _validate_weights_status(catalog: ModelBenchmarkCatalog) -> None:
+    for model in catalog.models:
+        if (model.availability in WEIGHTS_AVAILABILITY) != (
+            model.weights_status is WeightsStatus.OPEN_WEIGHT
+        ):
+            raise ValueError(
+                f"model {model.id!r} weights status {model.weights_status.value!r} contradicts "
+                f"availability {model.availability.value!r}"
+            )
 
 
 def _iter_sources(catalog: ModelBenchmarkCatalog) -> Iterable[tuple[str, SourceReference | None]]:
@@ -328,14 +385,14 @@ def validate_private_catalog(
 ) -> None:
     """Raise one ValueError listing every private-catalog violation."""
     errors: list[str] = []
-    model_ids = {model.id for model in public.models}
+    release_dates = {model.id: model.release_date for model in public.models}
     benchmarks = {benchmark.id: benchmark for benchmark in public.benchmarks}
-    config_ids: set[str] = set()
+    config_release_dates: dict[str, date] = {}
     for config in private.configurations:
-        if config.id in config_ids:
+        if config.id in config_release_dates:
             errors.append(f"duplicate run configuration ID: {config.id!r}")
-        config_ids.add(config.id)
-        if config.model_id not in model_ids:
+        config_release_dates[config.id] = release_dates.get(config.model_id, date.min)
+        if config.model_id not in release_dates:
             errors.append(
                 f"run configuration {config.id!r} references unknown model {config.model_id!r}"
             )
@@ -346,10 +403,12 @@ def validate_private_catalog(
         if key in seen:
             errors.append(f"{name} has more than one result")
         seen.add(key)
-        if result.configuration_id not in config_ids:
+        if result.configuration_id not in config_release_dates:
             errors.append(
                 f"{name} references unknown run configuration {result.configuration_id!r}"
             )
+        elif result.run_at < config_release_dates[result.configuration_id]:
+            errors.append(f"{name} has run before the model's release date")
         benchmark = benchmarks.get(result.benchmark_id)
         if benchmark is None:
             errors.append(f"{name} references unknown benchmark {result.benchmark_id!r}")

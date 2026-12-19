@@ -40,3 +40,22 @@ def test_compose_persists_redis_queue():
     assert '"--appendonly", "yes"' in redis
     assert "- redisdata:/data" in redis
     assert re.search(r"(?m)^  redisdata:$", compose)
+
+
+def test_compose_declares_only_used_volumes_and_builds_web_api_target_in():
+    import pytest
+
+    yaml = pytest.importorskip("yaml")
+    config = yaml.safe_load(
+        Path(__file__).parents[2].joinpath("docker-compose.yml").read_text()
+    )
+    used = {
+        str(volume).split(":")[0]
+        for service in config["services"].values()
+        for volume in service.get("volumes", [])
+    }
+    assert set(config["volumes"]) <= used
+    web = config["services"]["web"]
+    # Next.js fixes rewrites at build time; a runtime value would do nothing.
+    assert "API_INTERNAL_URL" in web["build"]["args"]
+    assert "API_INTERNAL_URL" not in web.get("environment", {})

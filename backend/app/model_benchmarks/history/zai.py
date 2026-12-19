@@ -708,7 +708,7 @@ SCORES: tuple[BenchmarkScore, ...] = (
     # GLM-4-32B-0414 (model card).
     _score("glm-4-32b-0414", "ifeval", 87.6, GLM4_32B_0414_CARD, ("Source table", "GLM-4-32B-0414 card agent and instruction table")),
     _score(
-        "glm-4-32b-0414", "simpleqa", 88.1, GLM4_32B_0414_CARD,
+        "glm-4-32b-0414", "simpleqa-tools", 88.1, GLM4_32B_0414_CARD,
         ("Setup", "About 500 sampled test cases, basic search and click tools, averaged over 3 runs"),
     ),
     _score(

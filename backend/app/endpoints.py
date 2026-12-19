@@ -152,7 +152,11 @@ def _validate_destination(
     for address in resolved_addresses:
         resolved = ipaddress.ip_address(address)
         if not resolved.is_global:
-            raise ValueError("Endpoint resolves to a private or non-public address")
+            raise ValueError(
+                f"{parsed.hostname} resolves to a private or non-public address. "
+                "To reach a local or self-hosted service, the server administrator "
+                "must set ALLOW_PRIVATE_ENDPOINTS=true"
+            )
     return resolved_addresses
 
 
