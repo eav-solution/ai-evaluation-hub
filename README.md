@@ -6,9 +6,9 @@ For product workflows—creating a workspace, connecting a provider, uploading a
 
 ## Demo
 
-![AI Evaluation Hub demo](docs/assets/demo.gif)
+![AI Evaluation Hub in 47 seconds](docs/assets/promo.gif)
 
-The core loop: upload a dataset, map its columns, pick metrics, launch an evaluation run, and read the scored report. This preview runs at 1.6× speed and without sound — for the full-resolution recording, download [`docs/assets/demo.mp4`](https://github.com/eav-solution/ai-evaluation-hub/raw/main/docs/assets/demo.mp4) or get it from the [latest release](https://github.com/eav-solution/ai-evaluation-hub/releases/latest).
+The core loop in 47 seconds: turn your docs into a test set, pick from 50 explained metrics, test a live endpoint, and see exactly where answers fail. The preview above has no sound. Download [`docs/assets/promo.mp4`](https://github.com/eav-solution/ai-evaluation-hub/raw/main/docs/assets/promo.mp4) for the version with music, or watch the full product walkthrough in [`docs/assets/demo.mp4`](https://github.com/eav-solution/ai-evaluation-hub/raw/main/docs/assets/demo.mp4). The video is built from [`docs/promo-video`](docs/promo-video).
 
 ## What is inside
 
