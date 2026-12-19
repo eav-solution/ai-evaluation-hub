@@ -23,7 +23,7 @@ class MetricConfig(BaseModel):
         default=None,
         ge=0.0,
         le=1.0,
-        description="Optional pass threshold from 0 to 1.",
+        description="Optional pass threshold from 0 to 1: a row passes at or above it.",
     )
 
 
@@ -32,7 +32,7 @@ class DeepEvalMetricConfig(MetricConfig):
         default=0.5,
         ge=0.0,
         le=1.0,
-        description="Pass threshold from 0 to 1.",
+        description="Pass threshold from 0 to 1: a row passes at or above it.",
     )
     include_reason: bool = Field(
         default=True,
@@ -103,6 +103,12 @@ class PromptAlignmentConfig(DeepEvalMetricConfig):
 
 
 class JsonCorrectnessConfig(DeepEvalMetricConfig):
+    threshold: float = Field(
+        default=0.5,
+        ge=0.0,
+        le=1.0,
+        description="The score is 0 or 1, so any threshold above 0 means the output must match the schema.",
+    )
     strict_mode: bool = True
     expected_schema: dict[str, Any] = Field(
         default_factory=lambda: {
@@ -133,6 +139,16 @@ class ToolCorrectnessConfig(DeepEvalMetricConfig):
 
 
 class AgentLoopDetectionConfig(DeepEvalMetricConfig):
+    # Upstream averages three checks weighted 0.40/0.35/0.25, each scoring
+    # 1, 0.5 or 0, so any detected loop costs at least 0.175 (0.35 x 0.5):
+    # the best looping trace scores 0.825 and a clean one 1.0. 0.9 fails
+    # every detected loop and passes only a clean trace.
+    threshold: float = Field(
+        default=0.9,
+        ge=0.0,
+        le=1.0,
+        description="Pass threshold from 0 to 1: a row passes at or above it. Any detected loop scores 0.825 or less.",
+    )
     repetition_threshold: int = Field(default=3, ge=2, le=100)
     similarity_threshold: float = Field(default=0.85, ge=0, le=1)
     check_tool_repetition: bool = True
@@ -198,7 +214,10 @@ class PatternMatchConfig(MetricConfig):
         default="(?s).+",
         min_length=1,
         max_length=2000,
-        description="Regular expression the whole output must match.",
+        description=(
+            "Regular expression the whole output must match. Surrounding "
+            "whitespace is trimmed from both the output and the pattern."
+        ),
     )
     ignore_case: bool = Field(
         default=False, description="Match letters regardless of case."
@@ -441,7 +460,14 @@ class CallableAdapter:
         return self.validate_config({})
 
     def config_schema(self) -> dict[str, Any]:
-        return self.config_model.model_json_schema()
+        schema = self.config_model.model_json_schema()
+        threshold = schema.get("properties", {}).get("threshold")
+        if threshold is not None and self.info.get("score_direction") == "lower_is_better":
+            threshold["description"] = (
+                "Highest passing score, from 0 to 1. Lower is better here: "
+                "a row passes at or below it."
+            )
+        return schema
 
     def requirements(self, config: dict | None = None) -> frozenset[str]:
         validated = self.validate_config(config)

@@ -47,7 +47,7 @@ from app.model_benchmarks.validation import validate_catalog
 
 PRIOR_VERIFIED_AT = date(2026, 8, 15)
 AUGUST_AUDIT_AT = date(2026, 8, 29)
-LAST_VERIFIED_AT = date(2026, 12, 5)
+LAST_VERIFIED_AT = date(2026, 12, 5)  # the 12/05 audit pass; the catalog date is CATALOG_VERIFIED_AT below
 JULY_AUDIT_AT = date(2026, 7, 13)
 ARCHIVED_AT = date(2026, 12, 5)
 DECEMBER_UPDATE_AT = date(2026, 12, 17)
@@ -88,6 +88,30 @@ DEEP_SWE_11_SOURCE = _source(
     "https://deepswe.datacurve.ai/blog/deepswe-v1-1",
     date(2026, 6, 14),
     verified_at=AUGUST_AUDIT_AT,
+)
+DEEP_SWE_10_SOURCE = _source(
+    "DeepSWE - Measuring frontier coding agents on original, long-horizon engineering tasks",
+    "Datacurve",
+    None,
+    "https://deepswe.datacurve.ai/blog/deepswe",
+    date(2026, 5, 26),
+    verified_at=LATE_DECEMBER_UPDATE_AT,
+)
+GPQA_SOURCE = _source(
+    "GPQA: A Graduate-Level Google-Proof Q&A Benchmark",
+    "Rein et al.",
+    None,
+    "https://arxiv.org/abs/2311.12022",
+    date(2023, 11, 20),
+    verified_at=LATE_DECEMBER_UPDATE_AT,
+)
+AIME_2026_SOURCE = _source(
+    "2026 AIME I — Problems & Online Timed Exam",
+    "LIVE by Po-Shen Loh (problems used with permission of the MAA)",
+    None,
+    "https://live.poshenloh.com/past-contests/aime/2026I",
+    None,
+    verified_at=LATE_DECEMBER_UPDATE_AT,
 )
 TERMINAL_BENCH_30_SOURCE = _source(
     "Terminal-Bench 3.0",
@@ -152,13 +176,13 @@ HLE_SOURCE = _source(
     None,
     verified_at=LAST_VERIFIED_AT,
 )
-OSWORLD_V2_SOURCE = _source(
-    "OSWorld 2.0: Benchmarking Computer-Use Agents on Long-Horizon Real-World Tasks",
+OSWORLD_21_SOURCE = _source(
+    "OSWorld 2.1 Release",
     "XLANG Lab, University of Hong Kong",
     None,
-    "https://osworld-v2.xlang.ai/",
-    None,
-    verified_at=LAST_VERIFIED_AT,
+    "https://github.com/xlang-ai/OSWorld-V2/releases/tag/osworld-v2.1",
+    date(2026, 9, 16),
+    verified_at=LATE_DECEMBER_UPDATE_AT,
 )
 OSWORLD_VERIFIED_SOURCE = _source(
     "OSWorld: Benchmarking Multimodal Agents for Open-Ended Tasks in Real Computer Environments",
@@ -274,7 +298,7 @@ OPENAI_GPT_63_ASTRA = _source(
     "openai",
     "https://openai.com/index/introducing-gpt-6-3-astra/",
     date(2026, 12, 11),
-    verified_at=DECEMBER_UPDATE_AT,
+    verified_at=LATE_DECEMBER_UPDATE_AT,
 )
 OPENAI_GPT_63_SYSTEM_CARD = _source(
     "GPT-6.3 Astra System Card",
@@ -440,7 +464,7 @@ META_MUSE_EMBER_11 = _source(
     "meta",
     "https://research.meta.ai/blog/muse-ember-1-1",
     date(2026, 12, 8),
-    verified_at=DECEMBER_UPDATE_AT,
+    verified_at=LATE_DECEMBER_UPDATE_AT,
 )
 META_MUSE_GLIMMER_15 = _source(
     "Muse Glimmer 1.5: Pushing the Frontier of Local Agentic Models",
@@ -493,13 +517,6 @@ XAI_PRICING = _source(
 )
 
 # Z.AI
-ZAI_GLM_52 = _source(
-    "GLM-5.2: Built for Long-Horizon Tasks",
-    "Z.AI",
-    "zai",
-    "https://z.ai/blog/glm-5.2",
-    date(2026, 6, 16),
-)
 ZAI_GLM_54 = _source(
     "GLM-5.4: Toward Generalized Coding with Our First Loop Transformer",
     "Z.AI",
@@ -662,7 +679,7 @@ DEEPSEEK_V41_FLASH_1214_CARD = _source(
     "deepseek",
     "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214",
     date(2026, 12, 14),
-    verified_at=DECEMBER_UPDATE_AT,
+    verified_at=LATE_DECEMBER_UPDATE_AT,
 )
 DEEPSEEK_V32 = _source(
     "DeepSeek API change log: DeepSeek-V3.2",
@@ -1097,7 +1114,7 @@ MODELS = (
         tier_reason="OpenAI introduces GPT-6.3 Astra as its new flagship model for the hardest work, replacing GPT-6.2 Astra at unchanged API pricing.",
         release_date=date(2026, 12, 11),
         context_window_tokens=1_050_000,
-        input_modalities=(Modality.TEXT, Modality.IMAGE, Modality.AUDIO),
+        input_modalities=(Modality.TEXT, Modality.IMAGE, Modality.AUDIO, Modality.VIDEO),
         output_modalities=(Modality.TEXT,),
         weights_status=WeightsStatus.CLOSED,
         availability=Availability.OFFICIAL_API,
@@ -1106,7 +1123,7 @@ MODELS = (
             _openai_bands((8.0, 0.4, 40.0), (16.0, 0.8, 60.0)),
         ),
         specification_source=OPENAI_GPT_63_ASTRA_MODEL,
-        verified_at=DECEMBER_UPDATE_AT,
+        verified_at=LATE_DECEMBER_UPDATE_AT,
     ),
     ModelRecord(
         id="gpt-6-2-astra",
@@ -1456,6 +1473,8 @@ MODELS = (
         ),
         specification_source=META_MUSE_EMBER,
         verified_at=LAST_VERIFIED_AT,
+        # Replaced by Muse Ember 1.1: Meta's Ember page now gives price and specs for 1.1 only.
+        archived_at=DECEMBER_UPDATE_AT,
     ),
     ModelRecord(
         id="muse-ember-1-1",
@@ -1476,16 +1495,16 @@ MODELS = (
                 _reported_band(
                     "standard",
                     "Standard",
-                    "Meta Model API price for new input and output tokens; no long-context premium",
+                    "Meta Model API price per 1 million tokens; no long-context premium",
                     0.07,
-                    None,
+                    0.002,
                     0.35,
                     is_base=True,
                 ),
             ),
         ),
         specification_source=META_MUSE_EMBER_11,
-        verified_at=DECEMBER_UPDATE_AT,
+        verified_at=LATE_DECEMBER_UPDATE_AT,
     ),
     ModelRecord(
         id="muse-glimmer-1-5",
@@ -2713,7 +2732,7 @@ EXTENDED_BENCHMARKS = (
                 "Reasoning-token budgets differ across providers.",
             ),
         ),
-        ZAI_GLM_52,
+        AIME_2026_SOURCE,
     ),
     _percent_benchmark(
         "swe-bench-verified",
@@ -2858,7 +2877,7 @@ EXTENDED_BENCHMARKS = (
                 CROSS_PROVIDER_LIMIT,
             ),
         ),
-        OSWORLD_V2_SOURCE,
+        OSWORLD_21_SOURCE,
     ),
     _percent_benchmark(
         "osworld-verified",
@@ -3160,7 +3179,7 @@ BENCHMARKS = (
                 "This does not measure tool use or real-world task completion.",
             ),
         ),
-        official_source=ZAI_GLM_52,
+        official_source=GPQA_SOURCE,
     ),
     BenchmarkDefinition(
         id="swe-bench-pro",
@@ -3365,7 +3384,7 @@ BENCHMARKS = (
                 "It measures agentic engineering, not standalone code generation.",
             ),
         ),
-        official_source=XAI_GROK_45,
+        official_source=DEEP_SWE_10_SOURCE,
         archived_at=ARCHIVED_AT,
     ),
 )
@@ -3450,16 +3469,19 @@ SCORES = (
     _score(
         "gemini-helium", "terminal-bench-4-1", 60.0, GOOGLE_GEMINI_HELIUM,
         ("Evaluation", "Cheating-adjusted accuracy; Google model card; harness and thinking level not stated"),
+        ("Also on the card", "Gemini Hydrogen 59.7 under the same setup (its own card's 57.0 uses mini-swe-agent)"),
     ),
     _score(
         "gemini-helium", "terminal-bench-science-0-1", 61.0, GOOGLE_GEMINI_HELIUM,
         ("Harness", "Native harness"),
         ("Evaluation", "Google model card; thinking level not stated"),
+        ("Also on the card", "Gemini Hydrogen 52.9 under the same setup (its own card's 51.4 uses mini-swe-agent)"),
     ),
     # Meta
     _score(
         "muse-ember-1-1", "terminal-bench-4-1", 54.0, META_MUSE_EMBER_11,
         ("Reasoning effort", "max"),
+        ("Harness", "mini-swe-agent (per Meta's footnote)"),
         ("Evaluation", "Meta evaluation table (Terminal-Bench 4.1-AA)"),
     ),
     _score(
@@ -3511,7 +3533,9 @@ SCORES = (
     _score(
         "muse-glimmer-1-5", "osworld-2-1", 32.1, META_MUSE_GLIMMER_15_CARD,
         ("Reasoning effort", "xhigh"),
-        ("Evaluation", "Meta model card; scoring variant not stated"),
+        ("Subset", "Not stated by provider"),
+        ("Scoring", "Not stated by provider (binary or partial credit)"),
+        ("Evaluation", "Meta model card"),
     ),
     _score(
         "muse-glimmer-1-5", "mmmu-pro", 80, META_MUSE_GLIMMER_15_CARD,
@@ -3612,7 +3636,9 @@ SCORES = (
     _score(
         "deepseek-v4-1-flash", "osworld-2-1", 83.3, DEEPSEEK_V41_FLASH_1214_CARD,
         ("Model", "Snapshot DeepSeek-V4.1-Flash-1214"),
-        ("Evaluation", "Official model card; 82-task offline subset"),
+        ("Subset", "Official 82-task offline subset"),
+        ("Scoring", "Not stated by provider (binary or partial credit)"),
+        ("Evaluation", "Official model card"),
     ),
     _score(
         "deepseek-v4-pro", "gpqa-diamond", 92.4, DEEPSEEK_V41_FLASH_CARD,

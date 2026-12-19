@@ -271,3 +271,20 @@ def test_create_job_serializes_with_document_delete(
             assert delete_future.result(timeout=5) == 409
     finally:
         event.remove(Session, "before_commit", pause_job_commit)
+
+
+def test_oversized_document_error_states_the_limit(
+    client, auth_headers, object_store, monkeypatch
+):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "max_document_bytes", 1024 * 1024)
+    workspace_id = client.get("/api/workspaces", headers=auth_headers).json()[0]["id"]
+    response = _upload(
+        client,
+        auth_headers,
+        workspace_id,
+        [("files", ("big.txt", b"x" * (1024 * 1024 + 1), "text/plain"))],
+    )
+    assert response.status_code == 413
+    assert response.json()["detail"] == "big.txt: file is larger than the 1 MiB limit"

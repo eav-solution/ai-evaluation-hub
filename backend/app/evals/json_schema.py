@@ -1,7 +1,8 @@
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import (
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     StrictBool,
@@ -12,11 +13,18 @@ from pydantic import (
 )
 
 _COMMON_KEYS = {"type", "title", "description"}
-_OBJECT_KEYS = _COMMON_KEYS | {"properties", "required"}
+_OBJECT_KEYS = _COMMON_KEYS | {"properties", "required", "additionalProperties"}
 _ARRAY_KEYS = _COMMON_KEYS | {"items"}
-_PRIMITIVES: dict[str, type] = {
+
+
+def _whole_number(value: Any) -> Any:
+    # JSON Schema counts 1.0 as an integer; bools and strings stay invalid.
+    return int(value) if isinstance(value, float) and value.is_integer() else value
+
+
+_PRIMITIVES: dict[str, Any] = {
     "string": StrictStr,
-    "integer": StrictInt,
+    "integer": Annotated[StrictInt, BeforeValidator(_whole_number)],
     "number": StrictFloat,
     "boolean": StrictBool,
 }
@@ -101,6 +109,11 @@ def _object_model(
         not isinstance(item, str) for item in required
     ):
         raise ValueError(f"{_location((*path, 'required'))} must be a string array")
+    additional = schema.get("additionalProperties", True)
+    if not isinstance(additional, bool):
+        raise ValueError(
+            f"{_location((*path, 'additionalProperties'))} must be true or false"
+        )
     unknown_required = sorted(set(required) - set(properties))
     if unknown_required:
         raise ValueError(
@@ -147,9 +160,11 @@ def _object_model(
             ),
         )
 
+    # As in JSON Schema, keys not listed are allowed unless the schema says
+    # "additionalProperties": false.
     return create_model(
         name,
-        __config__=ConfigDict(extra="forbid"),
+        __config__=ConfigDict(extra="ignore" if additional else "forbid"),
         **fields,
     )
 

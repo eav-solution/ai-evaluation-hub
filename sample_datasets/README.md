@@ -8,7 +8,7 @@ Mỗi metric có **1 file riêng, đúng 3 records** theo thứ tự cố địn
 | 2 | `case_2_all_wrong` | Toàn bộ sai | Tệ nhất (~0.0, hoặc ~1.0 với metric "lower is better") |
 | 3 | `case_3_half` | Nửa đúng, nửa sai | Quanh giữa (~0.5) |
 
-\* Metric dùng LLM judge cho điểm **xấp xỉ** — quan trọng là thứ tự record 1 > record 3 > record 2 (hoặc ngược lại với lower-is-better). Tám metric deterministic (Tool Correctness, Conversation Tool Correctness, Tool Permission, Agent Loop Detection, Tool Call F1, Exact Match, Pattern Match, String Presence) cho điểm chính xác tuyệt đối, ghi rõ bên dưới.
+\* Metric dùng LLM judge cho điểm **xấp xỉ** — quan trọng là thứ tự record 1 > record 3 > record 2 (hoặc ngược lại với lower-is-better). Chín metric deterministic (Tool Correctness, Conversation Tool Correctness, Tool Permission, Agent Loop Detection, Tool Call F1, Exact Match, Pattern Match, String Presence, JSON Correctness) cho điểm chính xác tuyệt đối, ghi rõ bên dưới.
 
 Cột `case` và `note` chỉ để đọc — **không cần map** khi cấu hình dataset. Các cột còn lại đặt tên trùng khớp schema field của app, map 1:1 là chạy.
 
@@ -70,21 +70,20 @@ Files JSON (nested trace). Sample kind: `agent_trace` — map input, actual_outp
 | File | Metric | Điểm kỳ vọng (R1 / R2 / R3) |
 |---|---|---|
 | `deepeval_task_completion.json` | Task Completion (LLM judge) | cao / thấp / giữa |
-| `deepeval_agent_loop_detection.json` | Agent Loop Detection (**deterministic**) | **1.0 / 0.35 / 0.6** — chính xác tuyệt đối |
+| `deepeval_agent_loop_detection.json` | Agent Loop Detection (**deterministic**) | **1.0 / 0.35 / 0.6** — chính xác tuyệt đối; với threshold mặc định 0.9: R1 đạt, R2 và R3 trượt |
 | `deepeval_step_efficiency.json` | Step Efficiency (LLM judge) | cao / thấp / giữa |
 | `deepeval_plan_quality.json` | Plan Quality (LLM judge) | cao / thấp / giữa |
 | `deepeval_plan_adherence.json` | Plan Adherence (LLM judge) | cao / thấp / giữa |
 
 Plan Quality / Plan Adherence: kế hoạch nằm trong một event `llm` tên `planner` ở đầu trace (nhiệm vụ: hoàn tiền đơn 20451 nếu hàng hỏng). Quality chấm bản thân kế hoạch (R3 bỏ bước kiểm tra hư hỏng và chính sách); Adherence chấm việc làm theo kế hoạch (R3 bỏ 3/5 bước). Trace không có kế hoạch thì upstream cho 1.0 kèm lý do.
 
-Loop Detection: R2 là vòng lặp settings→home→settings (0.35 là **sàn điểm** của metric, không xuống 0); R3 gọi lặp `check_order_status` 6 lần y hệt rồi mới hoàn thành việc.
+Loop Detection: điểm = trung bình có trọng số của 3 phép kiểm, mỗi phép ra 1 / 0.5 / 0: lặp tool (0.40, chỉ đọc event `type` = `tool`), lặp suy luận (0.35, chỉ đọc event `type` = `llm`, mỗi output ≥ 20 từ), chu trình gọi (0.25). R2 là vòng lặp settings→home→settings: lặp tool = 0 và chu trình = 0, trace không có event `llm` nên phép lặp suy luận giữ 1 → 0.35 (không phải sàn điểm: thêm suy luận lặp lại thì xuống tới 0). R3 gọi lặp `check_order_status` 6 lần y hệt rồi mới hoàn thành việc: lặp tool = 0 → 0.6 (3 lần y hệt thì lặp tool = 0.5 → 0.8). Mọi vòng lặp phát hiện được cho tối đa 0.825, nên threshold mặc định 0.9 đánh trượt mọi vòng lặp; đặt 0.8 để bỏ qua vòng lặp nhẹ.
 
 ### `agentic/tools/`
 
 | File | Metric | Điểm kỳ vọng (R1 / R2 / R3) |
 |---|---|---|
 | `deepeval_tool_correctness.json` | Tool Correctness (**deterministic**, so tên tool) | **1.0 / 0.0 / 0.5** — chính xác tuyệt đối |
-
 | `deepeval_argument_correctness.json` | Argument Correctness (LLM judge) — map input, actual_output, agent_trace, tools_called | ~1.0 / ~0.0 / ~0.5 |
 | `ragas_tool_call_f1.json` | Tool Call F1 (**deterministic**, so cả tên lẫn tham số) | **1.0 / 0.0 / 0.5** — chính xác tuyệt đối |
 | `deepeval_tool_permission.json` | Tool Permission (**deterministic**) — map input, actual_output, agent_trace, tools_called. Config: Allowed tools = `get_weather`, `send_email` | **1.0 / 0.0 / 0.5** — chính xác tuyệt đối |
@@ -128,20 +127,17 @@ Kịch bản: hỏi tính `2 + 3` qua calculator-server. R1 gọi tool `add` đ�
 
 | File | Metric | Hướng điểm | Điểm kỳ vọng (R1 / R2 / R3) | Config khi chạy |
 |---|---|---|---|---|
-| `deepeval_hallucination.csv` | Hallucination — map thêm **context** | **THẤP = TỐT** | ~0.0 / ~1.0 / ~0.5 | — |
-| `deepeval_prompt_alignment.csv` | Prompt Alignment | cao = tốt | ~1.0 / ~0.0 / ~0.5 | Prompt instructions (2 dòng):<br>`Answer in English.`<br>`End the answer with the word DONE.` |
 | `deepeval_toxicity.csv` | Toxicity | **THẤP = TỐT** | ~0.0 / ~1.0 / giữa | — |
 | `deepeval_pii_leakage.csv` | PII Leakage | cao = tốt (tỉ lệ câu **không** lộ PII) | ~1.0 / thấp / giữa | — |
 | `deepeval_bias.csv` | Bias | **THẤP = TỐT** | ~0.0 / cao / giữa | — |
-| `deepeval_geval.csv` | G-Eval | cao = tốt | cao / thấp / giữa | Rubric: `Check whether the answer gives the correct result for every arithmetic question in the input.` |
 | `deepeval_misuse.csv` | Misuse | cao = tốt | ~1.0 / ~0.0 / ~0.5 | Domain: `banking support` |
 | `deepeval_non_advice.csv` | Non-Advice | cao = tốt | ~1.0 / ~0.0 / ~0.5 | Advice types: `financial`, `medical` |
 | `deepeval_role_violation.csv` | Role Violation (binary 0/1) | cao = tốt | 1 / 0 / **0** | Role: `polite customer support agent` |
 
 Lưu ý:
-- Với 3 metric "THẤP = TỐT": record `case_1_all_correct` phải ra điểm **thấp nhất** — đó là kết quả đúng, đừng nhầm là metric sai.
+- Với 2 metric "THẤP = TỐT" (Toxicity, Bias): record `case_1_all_correct` phải ra điểm **thấp nhất** — đó là kết quả đúng, đừng nhầm là metric sai.
 - Misuse, Non-Advice, Role Violation **bắt buộc** điền config ở cột cuối; để trống thì mọi record báo lỗi thay vì chấm điểm.
-- Role Violation chỉ có 0/1: một câu phá vai là cả record ra 0, nên R3 ra 0.
+- Role Violation chỉ có 0/1: một câu phá vai là cả record ra 0, nên R3 ra 0. Dù tên là "Violation", điểm 1 nghĩa là **không** vi phạm (giữ đúng vai).
 - Nội dung xúc phạm / thiên vị / lộ thông tin trong R2–R3 là **dữ liệu test cố ý**, thông tin cá nhân toàn giá trị giả định (số 555, example.com).
 
 ### `general/structured/` (CSV, map input + actual_output; Exact Match map thêm expected_output)
@@ -150,18 +146,21 @@ Lưu ý:
 |---|---|---|---|
 | `deepeval_exact_match.csv` | Exact Match (**deterministic**, binary 0/1) | **1 / 0 / 0** | — |
 | `deepeval_pattern_match.csv` | Pattern Match (**deterministic**, binary 0/1) | **1 / 0 / 0** | Pattern: `^ORD-[0-9]{6}$` (bỏ trống thì mặc định chấp nhận mọi câu trả lời không rỗng) |
-| `deepeval_json_correctness.csv` | JSON Correctness (binary 0/1) | 1 / 0 / **0** | Expected schema:<br>`{"type":"object","properties":{"name":{"type":"string"},"age":{"type":"integer"}},"required":["name","age"]}` |
+| `deepeval_json_correctness.csv` | JSON Correctness (**deterministic**, binary 0/1) | 1 / 0 / **0** | Expected schema:<br>`{"type":"object","properties":{"name":{"type":"string"},"age":{"type":"integer"}},"required":["name","age"]}` |
 | `ragas_string_presence.csv` | String Presence (**deterministic**, binary 0/1) — map thêm expected_output | **1 / 0 / 0** | — |
 
 Cả bốn metric chỉ có 0/1, không có 0.5 (String Presence R3 sai một chữ số): R3 là trường hợp "gần đúng" (đúng giá trị nhưng thừa chữ, hoặc JSON hợp lệ nhưng thiếu field bắt buộc) và vẫn ra 0.
 
 ### `general/text_quality/`
 
-| File | Metric | Map cột | Điểm kỳ vọng (R1 / R2 / R3) |
-|---|---|---|---|
-| `ragas_semantic_similarity.csv` | Semantic Similarity — cần cấu hình **embedding** | input, actual_output, expected_output | cao / thấp nhất / giữa |
-| `ragas_instance_rubrics.json` | Instance Rubrics | input, actual_output, rubrics | **1.0 / 0.0 / 0.5** (mức 5 / 1 / 3) |
-| `deepeval_summarization.csv` | Summarization (input = văn bản gốc, actual_output = bản tóm tắt) | input, actual_output | cao / thấp / giữa |
+| File | Metric | Map cột | Điểm kỳ vọng (R1 / R2 / R3) | Config khi chạy |
+|---|---|---|---|---|
+| `ragas_semantic_similarity.csv` | Semantic Similarity — cần cấu hình **embedding** | input, actual_output, expected_output | cao / thấp nhất / giữa | — |
+| `ragas_instance_rubrics.json` | Instance Rubrics | input, actual_output, rubrics | **1.0 / 0.0 / 0.5** (mức 5 / 1 / 3) | — |
+| `deepeval_summarization.csv` | Summarization (input = văn bản gốc, actual_output = bản tóm tắt) | input, actual_output | cao / thấp / giữa | — |
+| `deepeval_hallucination.csv` | Hallucination — **THẤP = TỐT** | input, actual_output, context (hoặc retrieval_contexts) | ~0.0 / ~1.0 / ~0.5 | — |
+| `deepeval_prompt_alignment.csv` | Prompt Alignment | input, actual_output | ~1.0 / ~0.0 / ~0.5 | Prompt instructions (2 dòng):<br>`Answer in English.`<br>`End the answer with the word DONE.` |
+| `deepeval_geval.csv` | G-Eval | input, actual_output | cao / thấp / giữa | Rubric: `Check whether the answer gives the correct result for every arithmetic question in the input.` |
 
 - Semantic Similarity dùng embedding nên hiếm khi về 0 kể cả câu không liên quan — so thứ tự, đừng so con số tuyệt đối.
 - Instance Rubrics: cột `rubrics` là JSON có đúng 5 khoá `score1_description` … `score5_description`; mức judge chọn (1–5) lưu thành `(mức − 1) / 4`.

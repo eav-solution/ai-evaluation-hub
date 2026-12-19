@@ -83,6 +83,27 @@ MM_UNDERSTANDING = BenchmarkCategory.MULTIMODAL_UNDERSTANDING
 MM = BenchmarkTrack.MULTIMODAL
 PROVIDER_SETUP = "Provider-reported setup; see score details"
 
+SIMPLEQA_SOURCE = _paper(
+    "Measuring short-form factuality in large language models",
+    "Wei et al. (OpenAI)",
+    "https://arxiv.org/abs/2411.04368",
+    date(2024, 11, 7),
+)
+AIME_2025_SOURCE = _paper(
+    "2025 AIME I — Problems & Online Timed Exam",
+    "LIVE by Po-Shen Loh (problems used with permission of the MAA)",
+    "https://live.poshenloh.com/past-contests/aime/2025I",
+    None,
+)
+AIME_2025_INFO = (
+    "Competition mathematics problems requiring exact integer answers.",
+    "AIME 2025 problem set from the MAA: AIME I and II, 15 problems each.",
+)
+AIME_2025_LIMITS = (
+    "Only 30 problems, so one problem moves the score by about 3.3 points.",
+    "Reasoning-token budgets differ across providers.",
+)
+
 BENCHMARKS: tuple[BenchmarkDefinition, ...] = (
     # --- General knowledge -------------------------------------------------------------------
     _benchmark(
@@ -202,15 +223,31 @@ BENCHMARKS: tuple[BenchmarkDefinition, ...] = (
             "Each answer is graded correct, incorrect or not attempted; the share answered correctly is "
             "reported as a percentage.",
             "Higher scores indicate more facts recalled correctly without browsing.",
-            ("No browsing or retrieval tools unless the score details say otherwise.",),
+            ("No browsing or retrieval tools unless the score details say otherwise; search-assisted results are in "
+             "SimpleQA (Tools).",),
             ("A correct-only percentage does not show how often a model abstains instead of guessing.",),
         ),
-        _paper(
-            "Measuring short-form factuality in large language models",
-            "Wei et al. (OpenAI)",
-            "https://arxiv.org/abs/2411.04368",
-            date(2024, 11, 7),
+        SIMPLEQA_SOURCE,
+    ),
+    _benchmark(
+        "simpleqa-tools",
+        "SimpleQA (Tools)",
+        GK,
+        "SimpleQA, short fact-seeking questions",
+        "With search or browsing tools",
+        _info(
+            "Short-form factuality when the model may search or browse the web for the answer.",
+            "SimpleQA: short questions with a single, undisputed answer, collected adversarially against GPT-4.",
+            "Each answer is graded correct, incorrect or not attempted; the share answered correctly is "
+            "reported as a percentage.",
+            "Higher scores indicate more fact-seeking questions answered correctly with search.",
+            ("The provider's evaluation gives the model search or browsing tools.",),
+            (
+                "Not comparable to closed-book SimpleQA results.",
+                "Search tools and browsing budgets differ across providers.",
+            ),
         ),
+        SIMPLEQA_SOURCE,
     ),
     _benchmark(
         "c-eval",
@@ -538,20 +575,29 @@ BENCHMARKS: tuple[BenchmarkDefinition, ...] = (
         "American Invitational Mathematics Examination 2025 (AIME I and II, 30 problems)",
         "Provider-reported answer accuracy",
         _info(
-            "Competition mathematics problems requiring exact integer answers.",
-            "AIME 2025 problem set from the MAA: AIME I and II, 15 problems each.",
+            *AIME_2025_INFO,
             "Exact final-answer accuracy reported as a percentage.",
             "Higher scores indicate stronger contest-math problem solving.",
-            ("Sampling (pass@1, majority vote, number of samples) is recorded per score.",),
-            ("Only 30 problems, so one problem moves the score by about 3.3 points.",
-             "Reasoning-token budgets differ across providers."),
+            ("Sampling (pass@1, majority vote, number of samples) is recorded per score.",
+             "Tool-assisted headline results are in AIME 2025 (Tools)."),
+            AIME_2025_LIMITS,
         ),
-        _paper(
-            "2025 AIME I — Problems & Online Timed Exam",
-            "LIVE by Po-Shen Loh (problems used with permission of the MAA)",
-            "https://live.poshenloh.com/past-contests/aime/2025I",
-            None,
+        AIME_2025_SOURCE,
+    ),
+    _benchmark(
+        "aime-2025-tools",
+        "AIME 2025 (Tools)",
+        MATH,
+        "American Invitational Mathematics Examination 2025 (AIME I and II, 30 problems)",
+        "With tools",
+        _info(
+            *AIME_2025_INFO,
+            "Exact final-answer accuracy with a code interpreter, reported as a percentage.",
+            "Higher scores indicate stronger contest-math problem solving with tools.",
+            ("The provider's evaluation gives the model a code interpreter such as Python.",),
+            ("Not comparable to results without tools.", *AIME_2025_LIMITS),
         ),
+        AIME_2025_SOURCE,
     ),
     # --- Coding ------------------------------------------------------------------------------
     _benchmark(
@@ -789,11 +835,15 @@ BENCHMARKS: tuple[BenchmarkDefinition, ...] = (
             ("The length-controlled win rate is used, not the raw win rate.",),
             ("Automatic annotators carry their own biases.",),
         ),
-        _paper(
-            "Length-Controlled AlpacaEval: A Simple Way to Debias Automatic Evaluators",
-            "Dubois et al.",
-            "https://arxiv.org/abs/2404.04475",
-            date(2024, 4, 6),
+        # The repository shipped length-controlled win rates on 2024-03-12, before the arXiv paper
+        # (2024-04-06) that providers such as Qwen1.5 (2024-04-02) were already citing.
+        source(
+            "tatsu-lab/alpaca_eval: An automatic evaluator for instruction-following language models",
+            "Dubois et al. (Tatsu Lab, Stanford)",
+            None,
+            "https://github.com/tatsu-lab/alpaca_eval",
+            date(2024, 3, 12),
+            verified_at=date(2026, 12, 19),
         ),
     ),
     # --- Long context ------------------------------------------------------------------------

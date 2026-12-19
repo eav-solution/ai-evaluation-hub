@@ -91,6 +91,27 @@ describe("BenchmarkLeaderboard", () => {
     expect(bar.style.width).toBe("25%");
   });
 
+  it("shows every score in a card at the most decimals any of them recorded", () => {
+    const [a, b] = rows(2);
+    renderBoard([{benchmark: bench("a", "coding"), rows: [{...a, value: 89.1}, {...b, value: 88.95}]}]);
+    expect(screen.getByRole("button", {name: "View score for Model 0"})).toHaveTextContent("89.10 %");
+    expect(screen.getByRole("button", {name: "View score for Model 1"})).toHaveTextContent("88.95 %");
+  });
+
+  it("leaves an unranked row out of the chart", async () => {
+    Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+      configurable: true,
+      value: vi.fn(function (this: HTMLDialogElement) {
+        this.setAttribute("open", "");
+      }),
+    });
+    const [a, b] = rows(2);
+    renderBoard([{benchmark: bench("a", "coding"), rows: [a, {...b, rank: null}]}]);
+    expect(within(screen.getAllByRole("listitem")[1]).getByText("Not ranked")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", {name: "Chart Bench a"}));
+    expect(within(screen.getByRole("dialog", {name: "Bench a"})).getByText(/^1 shown/)).toBeInTheDocument();
+  });
+
   it("marks archived benchmarks", () => {
     renderBoard([{benchmark: bench("a", "coding", {archived_at: "2026-01-01"}), rows: rows(1)}]);
     expect(screen.getByText("Archived")).toBeInTheDocument();
@@ -102,5 +123,6 @@ describe("TierBadge", () => {
     render(<TierBadge tier="mid_range" />);
     expect(screen.getByText("Mid-range")).toBeInTheDocument();
     expect(screen.getByText("M")).toBeInTheDocument();
+    expect(screen.getByText("M").closest("[title]")).toBeNull();
   });
 });

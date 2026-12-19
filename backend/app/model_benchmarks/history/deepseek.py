@@ -253,23 +253,23 @@ MODELS: tuple[ModelRecord, ...] = (
     # DeepSeek LLM (November 2023)
     _model(
         "deepseek-llm-7b-base", "DeepSeek LLM 7B Base", MID,
-        "Smaller of the two DeepSeek LLM sizes at release (dated by the DeepSeek LLM report, January 2024).",
-        date(2024, 1, 5), 4_096, LLM_REPO,
+        "Smaller of the two DeepSeek LLM sizes at release (November 29, 2023, the date of the DeepSeek-LLM repository release).",
+        date(2023, 11, 29), 4_096, LLM_REPO,
     ),
     _model(
         "deepseek-llm-7b-chat", "DeepSeek LLM 7B Chat", MID,
-        "Smaller of the two DeepSeek LLM chat models at release (dated by the DeepSeek LLM report, January 2024).",
-        date(2024, 1, 5), 4_096, LLM_REPO,
+        "Smaller of the two DeepSeek LLM chat models at release (November 29, 2023, the date of the DeepSeek-LLM repository release).",
+        date(2023, 11, 29), 4_096, LLM_REPO,
     ),
     _model(
         "deepseek-llm-67b-base", "DeepSeek LLM 67B Base", FRONTIER,
-        "DeepSeek's flagship general base model at release (dated by the DeepSeek LLM report, January 2024).",
-        date(2024, 1, 5), 4_096, LLM_REPO,
+        "DeepSeek's flagship general base model at release (November 29, 2023, the date of the DeepSeek-LLM repository release).",
+        date(2023, 11, 29), 4_096, LLM_REPO,
     ),
     _model(
         "deepseek-llm-67b-chat", "DeepSeek LLM 67B Chat", FRONTIER,
-        "DeepSeek's flagship chat model at release (dated by the DeepSeek LLM report, January 2024).",
-        date(2024, 1, 5), 4_096, LLM_REPO,
+        "DeepSeek's flagship chat model at release (November 29, 2023, the date of the DeepSeek-LLM repository release).",
+        date(2023, 11, 29), 4_096, LLM_REPO,
     ),
     # DeepSeekMoE, Coder v1.5, Math, VL (early 2024)
     _model(

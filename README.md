@@ -12,12 +12,12 @@ The core loop: upload a dataset, map its columns, pick metrics, launch an evalua
 
 ## What is inside
 
-- **50 evaluation metrics** across RAG (14), agentic (14), and general text, safety, structured-output, conversational, and multimodal quality (22). Eight of them—Exact Match, Pattern Match, String Presence, Tool Call F1, Tool Correctness, Conversation Tool Correctness, Tool Permission, and Agent Loop Detection—are deterministic and need no judge model.
+- **50 evaluation metrics** across RAG (14), agentic (14), and general text, safety, structured-output, conversational, and multimodal quality (22). Nine of them—Exact Match, Pattern Match, String Presence, JSON Correctness, Tool Call F1, Tool Correctness, Conversation Tool Correctness, Tool Permission, and Agent Loop Detection—are deterministic and need no judge model.
 - **Datasets** from CSV, JSON, and JSONL, or generated from your own PDF, DOCX, TXT, Markdown, and HTML documents.
 - **Two answer sources**: answers already in the dataset, or a live endpoint the run calls per input.
 - **Reports** with per-metric summaries, score distributions, per-row evidence, and HTML, CSV, and JSON exports.
-- **Public Benchmarks**: a curated catalog of provider-published scores, every entry linked to its first-party source.
-- **Private Benchmarks**: a catalog of benchmark results produced outside the hub and checked into this repository, shown to every signed-in user beside the published scores. It is not your run history.
+- **Public benchmarks**: a curated catalog of provider-published scores, every entry linked to its first-party source.
+- **Private benchmarks**: a catalog of benchmark results produced outside the hub and checked into this repository, shown to every signed-in user beside the published scores. It is not your run history.
 
 ## API note
 
@@ -28,7 +28,7 @@ The core loop: upload a dataset, map its columns, pick metrics, launch an evalua
 ### Prerequisites
 
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) with Docker Compose.
-- The ports `3000`, `5432`, `6379`, `8000`, `9000`, and `9001` available on your machine.
+- The ports `3000` (or `WEB_PORT`), `5432`, `6379`, `8000`, `9000`, and `9001` available on your machine.
 
 ### 1. Create local configuration
 
@@ -44,16 +44,20 @@ Set `JWT_SECRET` in `.env` to a private random value of at least 32 characters. 
 openssl rand -hex 32
 ```
 
-Create a Fernet key. This encrypts provider API keys and live-endpoint headers before they are stored.
+Set `FERNET_KEY` in `.env` too. It encrypts provider API keys and live-endpoint headers before they are stored, and Docker Compose refuses to run until it is set. Generate one with:
 
 ```sh
-docker compose build api
-docker compose run --rm --no-deps api python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+openssl rand -base64 32 | tr '+/' '-_'
 ```
 
-Copy the printed value into `.env` as `FERNET_KEY=<printed-value>`.
+Keep the same key afterwards: keys saved with one `FERNET_KEY` cannot be read with another.
 
 PostgreSQL, Redis and MinIO listen on `127.0.0.1` only. To change their passwords, set `POSTGRES_PASSWORD`, `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` in `.env` before the first start.
+
+Other optional settings, with their defaults, are listed in `.env.example`. Two need a note:
+
+- `ALLOW_PRIVATE_ENDPOINTS` (default `false`) refuses OpenAI-compatible base URLs and live endpoints that resolve to private, loopback or LAN addresses. Set it to `true` only on a trusted machine, for example to use a local Ollama or LM Studio server (from the containers, a service on your computer is `http://host.docker.internal:<port>`, not `localhost`).
+- `MAX_UPLOAD_BYTES` and `MAX_DATASET_ROWS` (50 MiB and 5,000 rows) are also checked by the web app before upload. To raise them, change `frontend/lib/dataset-staging.ts` and `proxyClientMaxBodySize` in `frontend/next.config.ts` as well, then rebuild the `web` image.
 
 ### 2. Start the application
 
@@ -73,7 +77,7 @@ Useful local addresses:
 | API health check | [http://localhost:8000/api/health](http://localhost:8000/api/health) |
 | MinIO console | [http://localhost:9001](http://localhost:9001) |
 
-To stop the local stack, press `Ctrl+C`, or run:
+To stop the local stack, run:
 
 ```sh
 docker compose down
@@ -83,20 +87,24 @@ Use `docker compose down -v` only when you also want to remove local database an
 
 ## Verification
 
-Backend tests need a separate `evalhub_test` database. With the local stack running, create it once:
+Backend tests need a separate `evalhub_test` database; every test run drops and recreates its tables. With the local stack running, create it once:
 
 ```sh
 docker compose exec postgres psql -U postgres -c "CREATE DATABASE evalhub_test"
 ```
 
-Then run the checks in temporary containers:
+Then run the backend tests in a temporary `api` container. The test URL is derived from the container's own `DATABASE_URL`, so a changed `POSTGRES_PASSWORD` carries over:
 
 ```sh
-docker compose run --rm --no-deps \
-  -e TEST_DATABASE_URL=postgresql+psycopg://postgres:postgres@postgres:5432/evalhub_test \
-  api python -m pytest
-docker compose run --rm --no-deps web npm test
-docker compose run --rm --no-deps -v /app/.next web npm run build
+docker compose run --rm --no-deps api \
+  sh -c 'TEST_DATABASE_URL="${DATABASE_URL%/*}/evalhub_test" python -m pytest'
 ```
 
-The anonymous `/app/.next` volume keeps the production build output separate from the active development server's cache.
+The `web` service runs a production build, so it has no test tools. `docker compose build web` runs the production build; run the frontend tests and type check in a throwaway Node container (the anonymous volumes keep its Linux `node_modules` and `.next` apart from your checkout):
+
+```sh
+docker run --rm -v "$PWD/frontend:/app" -v /app/node_modules -v /app/.next -w /app node:24-alpine \
+  sh -c "npm ci && npm test && npx tsc --noEmit"
+```
+
+With Node.js 24 installed locally, the same checks are `cd frontend && npm ci && npm test && npx tsc --noEmit && npm run build`.

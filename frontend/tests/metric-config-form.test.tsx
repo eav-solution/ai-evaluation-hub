@@ -169,3 +169,82 @@ describe("MetricConfigForm", () => {
     expect(screen.getByLabelText("Check call graph cycles")).toBeChecked();
   });
 });
+
+describe("MetricConfigForm schema details", () => {
+  const detailed = {
+    ...metric,
+    key: "test.detailed",
+    config_schema: {
+      type: "object",
+      properties: {
+        threshold: {
+          type: "number",
+          title: "Threshold",
+          exclusiveMinimum: 0,
+          maximum: 1,
+          description: "Highest passing score, from 0 to 1.",
+        },
+        mode: {type: "string", title: "Mode", enum: ["f1", "precision", "recall"]},
+        task: {anyOf: [{type: "string", minLength: 1}, {type: "null"}], title: "Task"},
+      },
+    },
+  } as unknown as Metric;
+
+  it("renders enum fields as a select and shows field descriptions", () => {
+    const onChange = vi.fn();
+    render(
+      <MetricConfigForm
+        metric={detailed}
+        value={{threshold: 0.5, mode: "f1"}}
+        onChange={onChange}
+        onValidityChange={vi.fn()}
+      />,
+    );
+
+    const mode = screen.getByLabelText("Mode");
+    expect(mode.tagName).toBe("SELECT");
+    fireEvent.change(mode, {target: {value: "recall"}});
+    expect(onChange).toHaveBeenLastCalledWith({threshold: 0.5, mode: "recall"});
+    expect(screen.getByLabelText("Threshold")).toHaveAccessibleDescription(
+      "Highest passing score, from 0 to 1.",
+    );
+  });
+
+  it("flags numbers outside the schema bounds, including exclusiveMinimum", () => {
+    const onValidityChange = vi.fn();
+    render(
+      <MetricConfigForm
+        metric={detailed}
+        value={{threshold: 0.5}}
+        onChange={vi.fn()}
+        onValidityChange={onValidityChange}
+      />,
+    );
+
+    const threshold = screen.getByLabelText("Threshold");
+    fireEvent.change(threshold, {target: {value: "0"}});
+    expect(screen.getByText("Enter more than 0.")).toBeInTheDocument();
+    expect(onValidityChange).toHaveBeenLastCalledWith(false);
+    fireEvent.change(threshold, {target: {value: "1.5"}});
+    expect(screen.getByText("Enter 1 or less.")).toBeInTheDocument();
+    fireEvent.change(threshold, {target: {value: "0.7"}});
+    expect(screen.queryByText(/Enter /)).not.toBeInTheDocument();
+    expect(onValidityChange).toHaveBeenLastCalledWith(true);
+  });
+
+  it("leaves a cleared text field out instead of sending an empty string", () => {
+    const onChange = vi.fn();
+    render(
+      <MetricConfigForm
+        metric={detailed}
+        value={{task: "Book the flight"}}
+        onChange={onChange}
+        onValidityChange={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Task"), {target: {value: ""}});
+    expect(onChange).toHaveBeenLastCalledWith({task: undefined});
+    expect(JSON.stringify(onChange.mock.lastCall?.[0])).toBe("{}");
+  });
+});

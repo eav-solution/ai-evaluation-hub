@@ -112,8 +112,8 @@ export default function DatasetsPage() {
           <h2>Your datasets</h2>
           <div
             className="capability-tabs"
-            role="tablist"
-            aria-label="Dataset capabilities"
+            role="group"
+            aria-label="Filter datasets by capability"
           >
             {tabs.map((tab) => (
               <button
@@ -131,6 +131,7 @@ export default function DatasetsPage() {
           {visibleDatasets.map((dataset) => {
             const capabilities = datasetCapabilities(dataset);
             const compatibleCount = compatibleMetricCount(dataset, metrics);
+            const mappings = Object.keys(dataset.schema_map).length;
             return (
               <Fragment key={dataset.id}>
                 <div className="list-row dataset-row">
@@ -146,8 +147,9 @@ export default function DatasetsPage() {
                       </span>
                     </div>
                     <small>
-                      {dataset.format.toUpperCase()} · {dataset.row_count} rows ·{" "}
-                      {Object.keys(dataset.schema_map).length} mappings ·{" "}
+                      {dataset.format.toUpperCase()} · {dataset.row_count.toLocaleString("en-US")} row
+                      {dataset.row_count === 1 ? "" : "s"} · {mappings} mapped field
+                      {mappings === 1 ? "" : "s"} ·{" "}
                       <span>
                         {compatibleCount} compatible metric
                         {compatibleCount === 1 ? "" : "s"}
@@ -162,7 +164,11 @@ export default function DatasetsPage() {
                     >
                       Map columns
                     </button>
-                    <button className="ghost" onClick={() => deleteDataset(dataset)}>
+                    <button
+                      className="ghost"
+                      aria-label={`Delete ${dataset.name}`}
+                      onClick={() => deleteDataset(dataset)}
+                    >
                       Delete
                     </button>
                   </div>

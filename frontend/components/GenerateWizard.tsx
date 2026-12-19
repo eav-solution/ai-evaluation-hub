@@ -326,7 +326,10 @@ export function GenerateWizard({ workspaceId }: { workspaceId: string }) {
                 />
                 <span className="document-copy">
                   <strong className="document-name">{doc.filename}</strong>
-                  <small>{doc.char_count.toLocaleString()} characters · {doc.chunk_count} chunks</small>
+                  <small>
+                    {doc.char_count.toLocaleString("en-US")} characters ·{" "}
+                    {doc.chunk_count.toLocaleString("en-US")} chunk{doc.chunk_count === 1 ? "" : "s"}
+                  </small>
                 </span>
               </label>
               <button
@@ -398,7 +401,7 @@ export function GenerateWizard({ workspaceId }: { workspaceId: string }) {
                   }
                 />
                 <small className="muted">
-                  Max {maxCount} for the selected documents ({selectedDocs.length} selected)
+                  Max {maxCount.toLocaleString("en-US")} for the selected documents ({selectedDocs.length} selected)
                 </small>
               </label>
               <label>
@@ -427,7 +430,7 @@ export function GenerateWizard({ workspaceId }: { workspaceId: string }) {
             <p className="generation-group-title">AI model</p>
             <div className="generation-model-fields">
               <label>
-                LLM Connection
+                LLM connection
                 <select
                   value={connectionId}
                   onChange={(event) => setConnectionId(event.target.value)}
@@ -441,7 +444,7 @@ export function GenerateWizard({ workspaceId }: { workspaceId: string }) {
                 </select>
               </label>
               <label>
-                LLM Model
+                LLM model
                 {modelsError ? (
                   <span className="notice error">
                     {modelsError}{" "}
@@ -475,7 +478,9 @@ export function GenerateWizard({ workspaceId }: { workspaceId: string }) {
           }
           onClick={launch}
         >
-          {busy ? "Starting…" : `Generate ${clampedCount} records`}
+          {busy
+            ? "Starting…"
+            : `Generate ${clampedCount.toLocaleString("en-US")} record${clampedCount === 1 ? "" : "s"}`}
         </button>
       </section>
 
@@ -488,7 +493,8 @@ export function GenerateWizard({ workspaceId }: { workspaceId: string }) {
                 <span>
                   <strong>{item.name}</strong>
                   <small>
-                    {item.status} · {item.generated_count}/{item.requested_count} records
+                    {item.status} · {item.generated_count.toLocaleString("en-US")}/
+                    {item.requested_count.toLocaleString("en-US")} records
                   </small>
                 </span>
                 <div className="actions">
@@ -514,10 +520,15 @@ export function GenerateWizard({ workspaceId }: { workspaceId: string }) {
                       <button
                         className="ghost"
                         disabled={busy}
-                        onClick={() => download(
-                          `/api/workspaces/${workspaceId}/generation-jobs/${item.id}/records.csv`,
-                          `${item.name}.csv`,
-                        )}
+                        onClick={() => {
+                          setError("");
+                          download(
+                            `/api/workspaces/${workspaceId}/generation-jobs/${item.id}/records.csv`,
+                            `${item.name}.csv`,
+                          ).catch((reason) =>
+                            setError(reason instanceof Error ? reason.message : "Could not download records"),
+                          );
+                        }}
                       >
                         Download CSV
                       </button>
@@ -680,11 +691,15 @@ function ReviewTable({
       <section className="panel">
         <h2>Review generated records</h2>
         <p className="muted">
-          {job.generated_count} records generated · edit text, delete bad rows, then save.
+          {job.generated_count.toLocaleString("en-US")} record{job.generated_count === 1 ? "" : "s"}{" "}
+          generated · edit text or delete bad records; changes save automatically.
         </p>
         {job.unit_errors.length > 0 && (
           <div className="notice error">
-            <p>{job.unit_errors.length} generation unit(s) failed; the rest completed.</p>
+            <p>
+              {job.unit_errors.length} generation unit{job.unit_errors.length === 1 ? "" : "s"} failed;
+              the rest completed.
+            </p>
             <ul>
               {job.unit_errors.map((unitError) => (
                 <li key={`${unitError.unit}-${unitError.error}`}>

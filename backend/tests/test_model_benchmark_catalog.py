@@ -14,7 +14,8 @@ from app.model_benchmarks.catalog import (
     MOONSHOT_K26,
     MOONSHOT_K31_PRO,
     OPENAI_GPT_6_SOL_LUNA,
-    OPENAI_GPT_62_SYSTEM_CARD,
+    OPENAI_GPT_63_ASTRA,
+    OPENAI_GPT_63_SYSTEM_CARD,
     QWEN_38_FLASH_NEXT,
     TERMINAL_BENCH_30_SOURCE,
     XAI_GROK_46,
@@ -76,6 +77,7 @@ CANONICAL_SCORE_VALUES = {
     ("kimi-k3", "mmmu-pro"): 81.6,
     ("kimi-k3-1-pro", "mmmu-pro-tools"): 90.0,
     ("kimi-k3", "mmmu-pro-tools"): 83.4,
+    ("muse-glimmer-1-5", "mmmu-pro"): 80.0,
 }
 
 CURRENT_MODEL_IDS = frozenset(
@@ -90,11 +92,12 @@ CURRENT_MODEL_IDS = frozenset(
         "gemini-4-carbon",
         "gemini-4-hydrogen",
         "gemini-4-neon",
+        "gemini-helium",
         "glm-5-3",
         "glm-5-3-flash",
         "glm-5-4",
-        "gpt-6-2-astra",
         "gpt-6-2-sol",
+        "gpt-6-3-astra",
         "gpt-6-luna",
         "grok-4-20-multi-agent",
         "grok-4-6",
@@ -105,7 +108,8 @@ CURRENT_MODEL_IDS = frozenset(
         "minimax-m3",
         "minimax-m3-1-flash",
         "minimax-m4",
-        "muse-ember",
+        "muse-ember-1-1",
+        "muse-glimmer-1-5",
         "muse-spark-1-3",
         "muse-wonder",
         "qwen3-7-plus",
@@ -152,14 +156,14 @@ RENAMED = {
 
 
 CURRENT_ROSTER = {
-    "openai": ("gpt-6-2-astra", "gpt-6-2-sol", "gpt-6-luna"),
+    "openai": ("gpt-6-3-astra", "gpt-6-2-sol", "gpt-6-luna"),
     "anthropic": (
         ("claude-fable-5-2", "claude-opus-5-5"),
         "claude-sonnet-5-5",
         "claude-haiku-5-5",
     ),
-    "google": ("gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"),
-    "meta": ("muse-wonder", "muse-spark-1-3", "muse-ember"),
+    "google": ("gemini-4-carbon", "gemini-4-neon", ("gemini-4-hydrogen", "gemini-helium")),
+    "meta": ("muse-wonder", "muse-spark-1-3", ("muse-ember-1-1", "muse-glimmer-1-5")),
     "xai": ("grok-4-7", "grok-4-6", "grok-4-20-multi-agent"),
     "zai": ("glm-5-4", "glm-5-3", "glm-5-3-flash"),
     "alibaba": (
@@ -227,7 +231,7 @@ def test_shipped_catalog_has_exact_approved_roster():
     validate_catalog(CATALOG)
 
     assert {provider.id for provider in CATALOG.providers} == APPROVED_PROVIDER_IDS | HISTORY_ONLY_PROVIDER_IDS
-    assert len([m for m in CATALOG.models if m.archived_at is None]) == 33
+    assert len([m for m in CATALOG.models if m.archived_at is None]) == 35
     tier_order = (ModelTier.FRONTIER, ModelTier.MID_RANGE, ModelTier.LITE)
     for provider_id, tier_ids in CURRENT_ROSTER.items():
         expected = {
@@ -242,8 +246,8 @@ def test_shipped_catalog_has_exact_approved_roster():
 
 
 def test_catalog_reflects_the_december_2026_audit():
-    assert CATALOG.catalog_version == "2026-12-06"
-    assert CATALOG.last_verified_at == date(2026, 12, 6)
+    assert CATALOG.catalog_version == "2026-12-19"
+    assert CATALOG.last_verified_at == date(2026, 12, 19)
     benchmark_ids = {
         benchmark.id for benchmark in CATALOG.benchmarks if benchmark.archived_at is None
     }
@@ -257,7 +261,7 @@ EXTENDED_BENCHMARK_URLS = {
     "terminal-bench-science-0-1": "https://www.tbench.ai/news/terminal-bench-science-0-1",
     "hle": "https://lastexam.ai/",
     "hle-tools": "https://lastexam.ai/",
-    "osworld-2-1": "https://osworld-v2.xlang.ai/",
+    "osworld-2-1": "https://github.com/xlang-ai/OSWorld-V2/releases/tag/osworld-v2.1",
     "osworld-verified": "https://osworld-v1.xlang.ai/",
     "chartography": "https://surgehq.ai/benchmarks/chartography",
     "chartography-tools": "https://surgehq.ai/benchmarks/chartography",
@@ -402,14 +406,21 @@ def test_openai_scores_come_from_the_system_card_and_launch_post():
     }
 
     assert {key: score.value for key, score in scores.items()} == {
-        ("gpt-6-2-astra", "gpqa-diamond"): 97.0,
+        ("gpt-6-3-astra", "gpqa-diamond"): 96.6,
+        ("gpt-6-3-astra", "sec-bench-pro"): 89.89,
+        ("gpt-6-3-astra", "terminal-bench-4-1"): 67.3,
+        ("gpt-6-3-astra", "frontiercode-2-0"): 48.4,
+        ("gpt-6-3-astra", "terminal-bench-science-0-1"): 78.9,
+        ("gpt-6-3-astra", "vals-index"): 71.7,
+        ("gpt-6-3-astra", "aa-intelligence-index"): 64.0,
+        ("gpt-6-3-astra", "vals-code-migration"): 89.6,
         ("gpt-6-2-sol", "gpqa-diamond"): 96.0,
         ("gpt-6-luna", "deep-swe-1-1"): 66.6,
-        ("gpt-6-2-astra", "sec-bench-pro"): 86.75,
         ("gpt-6-2-sol", "sec-bench-pro"): 88.34,
         ("gpt-6-luna", "sec-bench-pro"): 48.5,
     }
-    assert scores[("gpt-6-2-astra", "gpqa-diamond")].source is OPENAI_GPT_62_SYSTEM_CARD
+    assert scores[("gpt-6-3-astra", "gpqa-diamond")].source is OPENAI_GPT_63_SYSTEM_CARD
+    assert scores[("gpt-6-3-astra", "terminal-bench-4-1")].source is OPENAI_GPT_63_ASTRA
     assert scores[("gpt-6-luna", "deep-swe-1-1")].source is OPENAI_GPT_6_SOL_LUNA
 
 
@@ -435,6 +446,7 @@ def test_deep_swe_1_1_is_a_shared_column_with_per_score_disclosure():
         "gpt-6-luna": 66.6,
         "muse-wonder": 78.8,
         "muse-spark-1-3": 75.4,
+        "muse-glimmer-1-5": 74.1,
         "grok-4-7": 71.0,
         "grok-4-6": 65.9,
         "glm-5-3": 66.9,
@@ -706,5 +718,14 @@ def test_catalog_merges_the_history_package():
     assert {model.id for model in history.MODELS} <= model_ids
     assert {benchmark.id for benchmark in history.BENCHMARKS} <= benchmark_ids
     assert {(score.model_id, score.benchmark_id) for score in history.SCORES} <= score_keys
-    assert CATALOG.last_verified_at == max((date(2026, 12, 5), *history.STAGE_DATES))
+    # The catalog date is the latest audit pass: the newest verified_at on any record or source.
+    sources = [
+        *(model.specification_source for model in CATALOG.models),
+        *(model.pricing.source for model in CATALOG.models),
+        *(benchmark.official_source for benchmark in CATALOG.benchmarks),
+        *(score.source for score in CATALOG.scores),
+    ]
+    assert CATALOG.last_verified_at == max(
+        (*(model.verified_at for model in CATALOG.models), *(source.verified_at for source in sources))
+    )
     assert CATALOG.catalog_version == CATALOG.last_verified_at.isoformat()

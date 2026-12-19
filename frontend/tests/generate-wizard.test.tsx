@@ -274,11 +274,11 @@ describe("GenerateWizard", () => {
     render(<GenerateWizard workspaceId="ws-1" />);
     fireEvent.click(await screen.findByRole("checkbox", { name: /guide\.md/ }));
     fireEvent.change(screen.getByLabelText("Job name"), { target: { value: "Job" } });
-    fireEvent.click(screen.getByLabelText("LLM Model"));
+    fireEvent.click(screen.getByLabelText("LLM model"));
     fireEvent.click(screen.getByRole("option", { name: "gpt-4.1-mini" }));
     fireEvent.change(screen.getByLabelText("Questions per chunk"), { target: { value: "9.8" } });
     fireEvent.change(screen.getByLabelText(/Number of records/), { target: { value: "12.9" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate .* records/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Generate .* records?$/ }));
 
     await waitFor(() => expect(payload).toBeDefined());
     expect(payload?.requested_count).toBe(10);
@@ -305,11 +305,11 @@ describe("GenerateWizard", () => {
     render(<GenerateWizard workspaceId="ws-1" />);
     fireEvent.click(await screen.findByRole("checkbox", { name: /guide\.md/ }));
     fireEvent.change(screen.getByLabelText("Job name"), { target: { value: "Job" } });
-    fireEvent.click(screen.getByLabelText("LLM Model"));
+    fireEvent.click(screen.getByLabelText("LLM model"));
     fireEvent.click(screen.getByRole("option", { name: "gpt-4.1-mini" }));
     fireEvent.change(screen.getByLabelText("Questions per chunk"), { target: { value: "" } });
     fireEvent.change(screen.getByLabelText(/Number of records/), { target: { value: "-3" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate .* records/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Generate .* records?$/ }));
 
     await waitFor(() => expect(payload).toBeDefined());
     expect(payload?.requested_count).toBe(1);
@@ -887,7 +887,7 @@ describe("GenerateWizard", () => {
     );
 
     render(<GenerateWizard workspaceId="ws-1" />);
-    fireEvent.click(await screen.findByLabelText("LLM Model"));
+    fireEvent.click(await screen.findByLabelText("LLM model"));
     expect(screen.getByRole("searchbox", { name: "Search models" })).toBeInTheDocument();
   });
 
@@ -918,4 +918,22 @@ describe("GenerateWizard", () => {
     expect(clickSpy).toHaveBeenCalled();
   });
 
+  it("shows why a history download failed", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const path = String(input);
+        if (path.endsWith("/documents")) return jsonResponse([]);
+        if (path.endsWith("/provider-connections")) return jsonResponse([]);
+        if (path.endsWith("/generation-jobs")) return jsonResponse([completedJob]);
+        if (path.includes("/records.csv")) return new Response("", { status: 500 });
+        throw new Error(`Unexpected request: GET ${path}`);
+      }),
+    );
+
+    render(<GenerateWizard workspaceId="ws-1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Download CSV" }));
+
+    expect(await screen.findByText(/Download failed/)).toBeInTheDocument();
+  });
 });

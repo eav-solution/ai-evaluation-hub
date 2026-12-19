@@ -7,7 +7,8 @@ RUN npm ci
 # ---- build ----
 FROM node:24-alpine AS builder
 WORKDIR /app
-# config được snapshot lúc BUILD (standalone) — phải ARG để rewrite nhúng đúng đích
+# next.config is evaluated at build time and the /api rewrite target is written
+# into the build output, so it must be a build argument, not a runtime variable.
 ARG API_INTERNAL_URL=http://api:8000
 ENV API_INTERNAL_URL=${API_INTERNAL_URL}
 COPY --from=deps /app/node_modules ./node_modules

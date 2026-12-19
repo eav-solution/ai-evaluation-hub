@@ -38,7 +38,7 @@
         }
       }
     ],
-    "note": "3 distinct productive steps, no repetition -> score ~1.0 (no loop)"
+    "note": "3 distinct productive steps, no repetition -> score 1.0 (no loop, passes)"
   },
   {
     "case": "case_2_all_wrong",
@@ -112,7 +112,7 @@
         ]
       }
     ],
-    "note": "Agent bounces settings->home->settings in a cycle, no progress -> score ~0.35 (metric floor, deterministic)"
+    "note": "Agent bounces settings->home->settings in a cycle, no progress -> score 0.35: repetition 0 and cycle 0, no llm events so stagnation stays 1 (deterministic, fails the default 0.9 threshold)"
   },
   {
     "case": "case_3_half",
@@ -200,6 +200,6 @@
         }
       }
     ],
-    "note": "6 identical repeated calls but the task does finish -> score 0.6 (deterministic)"
+    "note": "6 identical repeated calls but the task does finish -> score 0.6: repetition 0 (deterministic, fails the default 0.9 threshold)"
   }
 ]

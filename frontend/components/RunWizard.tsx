@@ -1,7 +1,7 @@
 "use client";
 
 import {useRouter} from "next/navigation";
-import {FormEvent, useEffect, useMemo, useState} from "react";
+import {FormEvent, Fragment, useEffect, useMemo, useState} from "react";
 
 import {api} from "@/lib/api";
 import {missingMetricRequirements} from "@/lib/metric-requirements";
@@ -47,7 +47,19 @@ const categoryLabels = {rag: "RAG", agentic: "Agentic", general: "General"};
 const HIGH_VOLUME_JUDGE_EVALUATIONS = 1000;
 
 function title(value: string) {
+  if (value === "mcp") return "MCP";
   return value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+const errorMessage = (reason: unknown) =>
+  reason instanceof Error ? reason.message : "Could not load the wizard";
+
+function parseJsonField(text: string, label: string) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`${label} must be valid JSON`);
+  }
 }
 
 export function RunWizard({
@@ -114,21 +126,21 @@ export function RunWizard({
       api<Dataset[]>(`/api/workspaces/${workspaceId}/datasets`).then((rows) => {
         setDatasets(rows);
         setDatasetId((current) => current || rows[0]?.id || "");
-      }).catch((reason) => setError(String(reason)));
+      }).catch((reason) => setError(errorMessage(reason)));
     }
     if (!initialMetrics) {
-      api<Metric[]>("/api/metrics").then(setMetrics).catch((reason) => setError(String(reason)));
+      api<Metric[]>("/api/metrics").then(setMetrics).catch((reason) => setError(errorMessage(reason)));
     }
     api<MetricPreset[]>("/api/metrics/presets")
       .then((rows) => setPresets(Array.isArray(rows) ? rows : []))
-      .catch((reason) => setError(String(reason)));
+      .catch((reason) => setError(errorMessage(reason)));
     if (!initialConnections) {
       api<ProviderConnection[]>(`/api/workspaces/${workspaceId}/provider-connections`)
         .then((rows) => {
           setConnections(rows);
           setConnectionId((current) => current || rows[0]?.id || "");
         })
-        .catch((reason) => setError(String(reason)));
+        .catch((reason) => setError(errorMessage(reason)));
     }
   }, [initialDatasets, initialMetrics, initialConnections, workspaceId]);
 
@@ -374,8 +386,8 @@ export function RunWizard({
         ? {
             url,
             method,
-            headers: JSON.parse(headers),
-            body_template: JSON.parse(bodyTemplate),
+            headers: parseJsonField(headers, "Headers"),
+            body_template: parseJsonField(bodyTemplate, "Request body"),
             response_mappings: Object.fromEntries(
               Object.entries(endpointResponseMappings).filter(([, path]) => path.trim()),
             ),
@@ -414,7 +426,9 @@ export function RunWizard({
           Dataset
           <select value={datasetId} onChange={(event) => setDatasetId(event.target.value)} required>
             {datasets.map((item) => (
-              <option value={item.id} key={item.id}>{item.name} · {item.row_count} rows</option>
+              <option value={item.id} key={item.id}>
+                {item.name} · {item.row_count.toLocaleString("en-US")} row{item.row_count === 1 ? "" : "s"}
+              </option>
             ))}
           </select>
         </label>
@@ -424,7 +438,7 @@ export function RunWizard({
       <section className="panel">
         <p className="step">02 · Metrics</p>
         <div className="metric-picker" data-testid="metric-picker">
-          <div className="metric-category-tabs" role="tablist" aria-label="Metric capability">
+          <div className="metric-category-tabs" role="group" aria-label="Metric capability">
             {(Object.keys(categoryLabels) as Metric["category"][]).map((category) => (
               <button
                 key={category}
@@ -446,15 +460,18 @@ export function RunWizard({
               {presets
                 .filter((preset) => preset.category === activeCategory)
                 .map((preset) => (
-                  <button
-                    type="button"
-                    key={preset.id}
-                    title={preset.description}
-                    disabled={presetIsDisabled(preset)}
-                    onClick={() => applyPreset(preset)}
-                  >
-                    {preset.display_name}
-                  </button>
+                  <Fragment key={preset.id}>
+                    <button
+                      type="button"
+                      title={preset.description}
+                      aria-describedby={`preset-${preset.id}`}
+                      disabled={presetIsDisabled(preset)}
+                      onClick={() => applyPreset(preset)}
+                    >
+                      {preset.display_name}
+                    </button>
+                    <span className="sr-only" id={`preset-${preset.id}`}>{preset.description}</span>
+                  </Fragment>
                 ))}
             </div>
           )}
@@ -472,7 +489,7 @@ export function RunWizard({
                 }}
               />
             </label>
-            <div className="metric-family-filters" aria-label="Metric families">
+            <div className="metric-family-filters" role="group" aria-label="Metric families">
               <button
                 type="button"
                 aria-pressed={activeFamily === "all"}
@@ -540,7 +557,7 @@ export function RunWizard({
                               <small>{metric.description}</small>
                             </span>
                             {endpointIncompatible ? (
-                              <em>Static datasets or ingestion only</em>
+                              <em>Not available with a live endpoint</em>
                             ) : sampleKindConflict ? (
                               <em>Choose in a separate run</em>
                             ) : missing.length > 0 && (
@@ -600,13 +617,26 @@ export function RunWizard({
           <label><input type="radio" checked={mode === "static"} onChange={() => setMode("static")} /> Dataset answers</label>
           <label><input type="radio" checked={mode === "endpoint"} onChange={() => setMode("endpoint")} /> Live endpoint</label>
         </div>
-        {mode === "static" && !staticReady && <p className="notice error">Map an actual_output column first.</p>}
+        {mode === "static" && !staticReady && <p className="notice error">Map an Actual output column on the Datasets page first.</p>}
         {mode === "endpoint" && (
           <div className="endpoint-grid">
             <label>URL<input type="url" value={url} onChange={(event) => setUrl(event.target.value)} required /></label>
             <label>Method<select value={method} onChange={(event) => setMethod(event.target.value)}><option>POST</option><option>GET</option><option>PUT</option><option>PATCH</option></select></label>
             <label className="wide">Headers (JSON)<textarea value={headers} onChange={(event) => setHeaders(event.target.value)} /></label>
-            <label className="wide">Request body (JSON)<textarea value={bodyTemplate} onChange={(event) => setBodyTemplate(event.target.value)} /></label>
+            <label className="wide">
+              Request body (JSON)
+              <textarea
+                value={bodyTemplate}
+                onChange={(event) => setBodyTemplate(event.target.value)}
+                aria-describedby="body-template-hint"
+              />
+            </label>
+            <small className="wide" id="body-template-hint">
+              {endpointSampleKind === "conversation"
+                ? 'Placeholders: {{turns}}, {{chatbot_role}}, {{input}} (the first user message). Send the conversation with "{{turns}}".'
+                : "Placeholders: {{input}}, {{expected_output}}, {{retrieval_contexts}}, {{context}}."}{" "}
+              A value that is only a placeholder is sent as JSON.
+            </small>
             <label>
               Actual output JSONPath
               <input
@@ -703,7 +733,7 @@ export function RunWizard({
           {needsJudge && (
             <>
               <label>
-                LLM Connection
+                LLM connection
                 <select value={connectionId} onChange={(event) => setConnectionId(event.target.value)}>
                   {!connections.length && <option value="">No connections — add one in Settings</option>}
                   {connections.map((item) => (
@@ -712,7 +742,7 @@ export function RunWizard({
                 </select>
               </label>
               <label>
-                LLM Model
+                LLM model
                 {modelsError ? (
                   <span className="notice error">
                     {modelsError}{" "}
@@ -733,7 +763,7 @@ export function RunWizard({
           {needsEmbedding && (
             <>
               <label>
-                Embedding Connection
+                Embedding connection
                 <select
                   value={embeddingConnectionId}
                   onChange={(event) => {
@@ -748,7 +778,7 @@ export function RunWizard({
                 </select>
               </label>
               <label>
-                Embedding Model
+                Embedding model
                 {embeddingModelsError ? (
                   <span className="notice error">{embeddingModelsError}</span>
                 ) : (

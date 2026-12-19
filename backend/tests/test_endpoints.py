@@ -270,7 +270,10 @@ def test_endpoint_client_blocks_private_addresses(monkeypatch):
             (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 80))
         ],
     )
-    with pytest.raises(ValueError, match="private"):
+    # Names the host and the setting that allows it.
+    with pytest.raises(
+        ValueError, match=r"example\.test resolves to a private.*ALLOW_PRIVATE_ENDPOINTS=true"
+    ):
         endpoints.call_endpoint(
             {
                 "url": "http://example.test/chat",

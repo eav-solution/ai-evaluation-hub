@@ -9,7 +9,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 import {ModelBenchmarkCatalog} from "@/components/ModelBenchmarkCatalog";
 import {api} from "@/lib/api";
 import type {ModelBenchmarkCatalogPayload} from "@/lib/model-benchmarks";
-import {archivedCatalog, catalog, historyCatalog} from "./model-benchmark-fixture";
+import {archivedCatalog, catalog, historyCatalog, reportedPrice} from "./model-benchmark-fixture";
 
 vi.mock("@/lib/api", () => ({api: vi.fn()}));
 
@@ -72,7 +72,7 @@ describe("ModelBenchmarkCatalog", () => {
 
     render(<ModelBenchmarkCatalog />);
 
-    expect(screen.getByText("Loading model benchmarks…")).toBeInTheDocument();
+    expect(screen.getByText("Loading public benchmarks…")).toBeInTheDocument();
     expect(api).toHaveBeenCalledOnce();
     expect(api).toHaveBeenCalledWith("/api/model-benchmarks");
 
@@ -115,7 +115,7 @@ describe("ModelBenchmarkCatalog", () => {
     await user.click(within(scoreDetails).getByRole("button", {name: "Close benchmark details"}));
 
     await user.click(screen.getByRole("button", {name: "View details for GPT Test Frontier"}));
-    const modelDetails = screen.getByRole("dialog", {name: "Benchmark details"});
+    const modelDetails = screen.getByRole("dialog", {name: "Model details"});
     expect(within(modelDetails).getByText("Model specification")).toBeInTheDocument();
     expect(screen.getByRole("button", {name: "Text & Code"})).toHaveAttribute("aria-pressed", "true");
   });
@@ -130,7 +130,7 @@ describe("ModelBenchmarkCatalog", () => {
     await screen.findAllByText("GPT Test Frontier");
 
     await user.click(screen.getByRole("button", {name: "View details for GPT Test Frontier"}));
-    const modelDetails = screen.getByRole("dialog", {name: "Benchmark details"});
+    const modelDetails = screen.getByRole("dialog", {name: "Model details"});
     expect(within(modelDetails).getByText("—")).toBeInTheDocument();
     expect(within(modelDetails).queryByText(/null/)).not.toBeInTheDocument();
   });
@@ -143,7 +143,7 @@ describe("ModelBenchmarkCatalog", () => {
 
     expect(screen.getAllByText("Review needed").length).toBeGreaterThan(0);
     await user.click(screen.getByRole("button", {name: "View details for GPT Test Frontier"}));
-    expect(within(screen.getByRole("dialog", {name: "Benchmark details"})).getAllByText("Review needed").length).toBeGreaterThan(0);
+    expect(within(screen.getByRole("dialog", {name: "Model details"})).getAllByText("Review needed").length).toBeGreaterThan(0);
   });
 
   it("retries a failed catalog request and renders the recovered catalog without an overall score or rank", async () => {
@@ -196,7 +196,9 @@ describe("Leaderboard views", () => {
 
     expect(modelsIn(card("MMLU-Pro"))).toEqual(["Claude Test Frontier", "GPT Test Frontier", "GPT Test Lite"]);
     expect(within(card("MMLU-Pro")).getAllByRole("listitem").map((li) => li.querySelector(".leaderboard-rank")?.textContent)).toEqual(["1", "1", "3"]);
-    expect(within(card("MMLU-Pro")).getByText("GPT Test Lite").closest("button")).toHaveAttribute("title", "GPT Test Lite");
+    const lite = within(card("MMLU-Pro")).getByText("GPT Test Lite");
+    expect(lite.closest("button")).not.toHaveAttribute("title");
+    expect(lite.closest(".leaderboard-label")).toHaveAttribute("data-tip", "GPT Test Lite");
   });
 
   it("opens a chart popup for one benchmark with the listed models, and closes it", async () => {
@@ -223,6 +225,25 @@ describe("Leaderboard views", () => {
     // Only GPT Test Frontier has a reported price among the three scored models.
     expect(within(chart).getByText(/GPT Test Frontier\. No other listed model/)).toBeInTheDocument();
     expect(within(chart).getByText(/2 without a reported price left out/)).toBeInTheDocument();
+  });
+
+  it("names a $0 model as free in the Price vs score view instead of calling it unpriced", async () => {
+    const free = {...reportedPrice, usd_per_million: 0};
+    const freeBand = {...catalog.models[0].pricing.bands[0], input: free, cached_input: free, output: free};
+    const user = await renderCatalog({
+      ...catalog,
+      models: catalog.models.map((model) => (model.id === "gpt-test-lite"
+        ? {...model, pricing: {...model.pricing, status: "reported", bands: [freeBand]}}
+        : model)),
+    });
+
+    await user.click(screen.getByRole("button", {name: "Chart MMLU-Pro"}));
+    const chart = screen.getByRole("dialog", {name: "MMLU-Pro"});
+    await user.click(within(chart).getByRole("button", {name: "Price vs score"}));
+
+    expect(within(chart).getByText(/Free \(\$0, not drawn on the log scale\): GPT Test Lite\./)).toBeInTheDocument();
+    expect(within(chart).getByText(/Pareto frontier:/).parentElement).toHaveTextContent("Pareto frontier: GPT Test Lite, GPT Test Frontier.");
+    expect(within(chart).getByText(/1 without a reported price left out/)).toBeInTheDocument();
   });
 
   it("ranks the lowest value first on a lower-is-better benchmark", async () => {

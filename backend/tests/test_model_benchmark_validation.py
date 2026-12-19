@@ -350,6 +350,71 @@ def test_rejects_source_dates_after_catalog_verification(field):
         validate_catalog(invalid)
 
 
+def test_rejects_source_verified_before_it_was_published():
+    catalog = make_valid_catalog()
+    source = catalog.scores[0].source
+    invalid_source = source.model_copy(update={"verified_at": source.published_at - timedelta(days=1)})
+    invalid_score = catalog.scores[0].model_copy(update={"source": invalid_source})
+    invalid = catalog.model_copy(update={"scores": (invalid_score, *catalog.scores[1:])})
+
+    with pytest.raises(ValueError, match="verification date is before its published date"):
+        validate_catalog(invalid)
+
+
+def test_rejects_benchmark_source_published_after_its_first_score():
+    catalog = make_valid_catalog()
+    benchmark = catalog.benchmarks[0]
+    late_source = benchmark.official_source.model_copy(
+        update={"published_at": catalog.scores[0].source.published_at + timedelta(days=1)}
+    )
+    invalid = catalog.model_copy(
+        update={"benchmarks": (benchmark.model_copy(update={"official_source": late_source}),)}
+    )
+
+    with pytest.raises(ValueError, match="after its earliest score source"):
+        validate_catalog(invalid)
+
+
+def test_rejects_osworld_2_1_score_without_subset_scoring_or_harness():
+    catalog = make_valid_catalog()
+    benchmark = catalog.benchmarks[0].model_copy(update={"id": "osworld-2-1"})
+    scores = tuple(score.model_copy(update={"benchmark_id": "osworld-2-1"}) for score in catalog.scores)
+    invalid = catalog.model_copy(update={"benchmarks": (benchmark,), "scores": scores})
+
+    with pytest.raises(ValueError, match="must state one of Harness, Scoring, Subset"):
+        validate_catalog(invalid)
+
+
+def test_rejects_cached_input_price_above_input_price():
+    catalog = make_valid_catalog()
+    pricing = make_reported_pricing("openai")
+    band = pricing.bands[0].model_copy(
+        update={"cached_input": TokenPrice(status=PriceState.REPORTED, usd_per_million=2.0)}
+    )
+    invalid = _replace_first_model_pricing(catalog, pricing.model_copy(update={"bands": (band,)}))
+
+    with pytest.raises(ValueError, match="cached input price .* exceeds its input price"):
+        validate_catalog(invalid)
+
+
+@pytest.mark.parametrize(
+    ("weights_status", "availability"),
+    [
+        (WeightsStatus.OPEN_WEIGHT, Availability.OFFICIAL_API),
+        (WeightsStatus.CLOSED, Availability.OFFICIAL_API_AND_WEIGHTS),
+    ],
+)
+def test_rejects_weights_status_that_contradicts_availability(weights_status, availability):
+    catalog = make_valid_catalog()
+    invalid_model = catalog.models[0].model_copy(
+        update={"weights_status": weights_status, "availability": availability}
+    )
+    invalid = _replace_model(catalog, 0, invalid_model)
+
+    with pytest.raises(ValueError, match="weights status .* contradicts availability"):
+        validate_catalog(invalid)
+
+
 def test_rejects_weights_only_model_without_not_applicable_pricing():
     catalog = make_valid_catalog()
     invalid_model = catalog.models[0].model_copy(
@@ -757,6 +822,10 @@ def _range(p):
     return _with(p, results=(p.results[0].model_copy(update={"value": 101.0}),))
 
 
+def _before_release(p):
+    return _with(p, results=(p.results[0].model_copy(update={"run_at": date(2026, 6, 30)}),))
+
+
 def _late(p):
     return _with(p, results=(p.results[0].model_copy(update={"run_at": date(2026, 12, 6)}),))
 
@@ -771,6 +840,7 @@ def _late(p):
         ("duplicate result", _dup_result, "more than one result"),
         ("out of range", _range, "outside benchmark range"),
         ("run after update", _late, "run after private catalog update date"),
+        ("run before release", _before_release, "run before the model's release date"),
     ],
 )
 def test_rejects_invalid_private_catalog(name, mutate, message):

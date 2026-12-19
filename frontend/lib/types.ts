@@ -79,12 +79,26 @@ export type MetricPreset = {
 
 export type Summary = {
   metric_key: string;
-  mean: number;
-  min: number;
-  max: number;
-  p50: number;
+  // Null when no row was scored for the metric.
+  mean: number | null;
+  min: number | null;
+  max: number | null;
+  p50: number | null;
+  // Passed / scored rows.
   pass_rate: number | null;
   threshold: number | null;
+  // Rows with a score, and stored rows without one; null on older runs.
+  scored_count: number | null;
+  errored_count: number | null;
+};
+
+export type RunMode = "static" | "endpoint" | "ingestion";
+
+// The run wizard's names for each mode.
+export const RUN_MODE_LABELS: Record<RunMode, string> = {
+  static: "Dataset answers",
+  endpoint: "Live endpoint",
+  ingestion: "Sample submitted through the API",
 };
 
 export type Run = {
@@ -92,7 +106,7 @@ export type Run = {
   dataset_id: string | null;
   artifact_id: string | null;
   name: string;
-  mode: "static" | "endpoint" | "ingestion";
+  mode: RunMode;
   metric_config: { metrics: { key: string; threshold?: number; rubric?: string }[] };
   judge_config: Partial<ConnectionSnapshot> & { provider?: string };
   status: "pending" | "running" | "completed" | "failed" | "cancelled";
@@ -140,7 +154,9 @@ export type RunResultPage = {
   total: number;
   limit: number;
   offset: number;
-  // Counts of scores in [0, .2), [.2, .4), [.4, .6), [.6, .8), [.8, 1] over the whole run.
+  // Counts of every metric score (rows x metrics) over the whole run in
+  // [0, .2), [.2, .4), [.4, .6), [.6, .8), [.8, 1]; lower-is-better scores
+  // count as 1 - score, so higher is always better.
   score_buckets: number[];
 };
 

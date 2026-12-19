@@ -42,10 +42,10 @@ describe("WorkspaceNav", () => {
     pathname = "/w/workspace-1/private-benchmarks";
     render(<WorkspaceNav workspaceId="workspace-1" />);
 
-    expect(screen.getByRole("link", {name: "Public Benchmarks"})).toHaveAttribute("href", "/w/workspace-1/model-benchmarks");
-    expect(screen.getByRole("link", {name: "Public Benchmarks"})).not.toHaveAttribute("aria-current");
-    expect(screen.getByRole("link", {name: "Private Benchmarks"})).toHaveAttribute("href", "/w/workspace-1/private-benchmarks");
-    expect(screen.getByRole("link", {name: "Private Benchmarks"})).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", {name: "Public benchmarks"})).toHaveAttribute("href", "/w/workspace-1/model-benchmarks");
+    expect(screen.getByRole("link", {name: "Public benchmarks"})).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("link", {name: "Private benchmarks"})).toHaveAttribute("href", "/w/workspace-1/private-benchmarks");
+    expect(screen.getByRole("link", {name: "Private benchmarks"})).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("link", {name: /Reasoning/})).not.toBeInTheDocument();
   });
 

@@ -49,15 +49,25 @@ describe("SearchableSelect", () => {
     expect(screen.getByRole("button", {name: "a"})).toBeDefined();
   });
 
-  it("typing a non-matching string selects nothing", () => {
+  it("offers a typed model ID that is not in the list, without picking it yet", () => {
     const onChange = vi.fn();
     render(
       <SearchableSelect options={["a", "b"]} value="" onChange={onChange} placeholder="M" />,
     );
     fireEvent.click(screen.getByRole("button", {name: "M"}));
-    fireEvent.change(screen.getByRole("searchbox", {name: "Search models"}), {target: {value: "zzz"}});
-    expect(screen.queryByRole("option")).toBeNull();
+    fireEvent.change(screen.getByRole("searchbox", {name: "Search models"}), {target: {value: " zzz "}});
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Use “zzz”"]);
     expect(onChange).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("option", {name: "Use “zzz”"}));
+    expect(onChange).toHaveBeenCalledWith("zzz");
+  });
+
+  it("does not offer a typed ID twice when it is already a suggestion", () => {
+    render(<SearchableSelect options={["gpt-4o"]} value="" onChange={() => {}} placeholder="M" />);
+    fireEvent.click(screen.getByRole("button", {name: "M"}));
+    fireEvent.change(screen.getByRole("searchbox", {name: "Search models"}), {target: {value: "gpt-4o"}});
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["gpt-4o"]);
   });
 
   it("Enter in the search box picks the first match without submitting the form", async () => {
@@ -78,7 +88,7 @@ describe("SearchableSelect", () => {
     expect(screen.queryByRole("searchbox")).toBeNull();
   });
 
-  it("Enter with no match neither submits nor selects", async () => {
+  it("Enter with no match uses the typed model ID without submitting", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     const onSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
@@ -92,6 +102,6 @@ describe("SearchableSelect", () => {
     await user.type(screen.getByRole("searchbox", {name: "Search models"}), "zzz{Enter}");
 
     expect(onSubmit).not.toHaveBeenCalled();
-    expect(onChange).not.toHaveBeenCalled();
+    expect(onChange).toHaveBeenCalledWith("zzz");
   });
 });

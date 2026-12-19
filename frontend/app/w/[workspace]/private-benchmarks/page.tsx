@@ -5,9 +5,9 @@ export default function PrivateBenchmarksPage() {
     <div className="stack">
       <header className="page-header">
         <div>
-          <p className="eyebrow">Owner-run evidence</p>
+          <p className="eyebrow">Results run outside the hub</p>
           <h1>Private benchmarks</h1>
-          <p className="muted">Your own runs of the same benchmarks, by configuration.</p>
+          <p className="muted">A fixed catalog of benchmark results checked into the repository, shown by run configuration beside the public score. It is the same for every user and is not your run history.</p>
         </div>
       </header>
       <PrivateBenchmarkCatalog />

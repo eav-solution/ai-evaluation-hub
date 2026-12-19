@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app import storage
-from app.config import settings
+from app.config import mib, settings
 from app.documents import (
     chunk_text,
     extract_text,
@@ -86,7 +86,11 @@ def upload_documents(
             )
         data = file.file.read(settings.max_document_bytes + 1)
         if len(data) > settings.max_document_bytes:
-            raise HTTPException(status_code=413, detail=f"{filename}: file is too large")
+            raise HTTPException(
+                status_code=413,
+                detail=f"{filename}: file is larger than the "
+                f"{mib(settings.max_document_bytes)} limit",
+            )
         try:
             extractor = (
                 extract_text_isolated

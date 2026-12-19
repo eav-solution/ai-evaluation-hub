@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -13,6 +14,42 @@ _NO_RETRIES = {"max_retries": 0}
 _TRUNCATED_MESSAGE = (
     "Judge hit the token limit; raise JUDGE_MAX_TOKENS or shorten the input"
 )
+
+
+# Judge scores drift less between runs at a low temperature; Ragas pins the
+# same value. Models that reject the parameter get none.
+JUDGE_TEMPERATURE = 0.01
+# OpenAI reasoning models (o-series, GPT-5 and later), as Ragas detects them.
+_REASONING_MODEL = re.compile(r"(o[1-9]|gpt-([5-9]|1[0-9]))([-_.]|$)|codex")
+
+
+def _sampling_args(judge: JudgeConfig) -> dict[str, Any]:
+    """Token limit and temperature for one judge call."""
+    from deepeval.models.llms.constants import (
+        ANTHROPIC_MODELS_DATA,
+        OPENAI_MODELS_DATA,
+    )
+
+    model = (judge.model or "").lower().rsplit("/", 1)[-1]
+    if judge.provider == "anthropic":
+        # Newer Claude models reject temperature (Ragas sends none to any):
+        # only models DeepEval lists as accepting it get one.
+        reasoning = False
+        temperature = (
+            model in ANTHROPIC_MODELS_DATA
+            and ANTHROPIC_MODELS_DATA[model].supports_temperature is True
+        )
+    else:
+        reasoning = bool(_REASONING_MODEL.match(model)) or (
+            OPENAI_MODELS_DATA.get(model).supports_temperature is False
+        )
+        temperature = not reasoning
+    # OpenAI reasoning models refuse max_tokens; gateways keep the old name.
+    limit = "max_completion_tokens" if reasoning and judge.provider == "openai" else "max_tokens"
+    args: dict[str, Any] = {limit: settings.judge_max_tokens}
+    if temperature:
+        args["temperature"] = JUDGE_TEMPERATURE
+    return args
 
 
 def _usage_value(usage: Any, *names: str) -> int:
@@ -250,7 +287,7 @@ def deepeval_llm(judge: JudgeConfig):
                         model=judge.model,
                         messages=[{"role": "user", "content": content}],
                         response_format=schema,
-                        max_tokens=settings.judge_max_tokens,
+                        **_sampling_args(judge),
                     )
                     self._evalhub_usage_tracker.record_response(response)
                     if response.choices[0].finish_reason == "length":
@@ -259,7 +296,7 @@ def deepeval_llm(judge: JudgeConfig):
                 response = self.client.chat.completions.create(
                     model=judge.model,
                     messages=[{"role": "user", "content": content}],
-                    max_tokens=settings.judge_max_tokens,
+                    **_sampling_args(judge),
                 )
                 self._evalhub_usage_tracker.record_response(response)
                 if response.choices[0].finish_reason == "length":
@@ -272,7 +309,7 @@ def deepeval_llm(judge: JudgeConfig):
                 response = self.client.chat.completions.create(
                     model=judge.model,
                     messages=[{"role": "user", "content": content}],
-                    max_tokens=settings.judge_max_tokens,
+                    **_sampling_args(judge),
                 )
                 self._evalhub_usage_tracker.record_response(response)
                 if response.choices[0].finish_reason == "length":
@@ -284,8 +321,8 @@ def deepeval_llm(judge: JudgeConfig):
 
             response = self.client.messages.create(
                 model=judge.model,
-                max_tokens=settings.judge_max_tokens,
                 messages=[{"role": "user", "content": content}],
+                **_sampling_args(judge),
             )
             self._evalhub_usage_tracker.record_response(response)
             if response.stop_reason == "max_tokens":

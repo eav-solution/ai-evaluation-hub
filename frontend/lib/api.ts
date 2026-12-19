@@ -52,11 +52,16 @@ export async function download(path: string, filename: string) {
   const response = await fetch(path, {
     headers: {Authorization: `Bearer ${getToken() ?? ""}`},
   });
-  if (!response.ok) throw new Error(`Download failed (${response.status})`);
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    throw new Error(`Download failed: ${errorDetail(payload?.detail, response.status)}`);
+  }
   const url = URL.createObjectURL(await response.blob());
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = filename;
   anchor.click();
-  URL.revokeObjectURL(url);
+  // Browsers read the blob after click() returns; revoking at once can cancel
+  // the download. 40 s is the delay FileSaver.js settled on.
+  setTimeout(() => URL.revokeObjectURL(url), 40_000);
 }

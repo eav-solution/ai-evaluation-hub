@@ -63,6 +63,7 @@ def _completed_run(db):
                 "metadata": {"session_id": "session-1"},
             },
             "note": "café",
+            "language": "Tiếng Việt",
         },
         usage={"input_tokens": 12, "output_tokens": 4},
         estimated_cost=0.0012,
@@ -111,6 +112,7 @@ def test_export_serializers_preserve_nested_json_and_flatten_csv(
     assert payload["results"][0]["estimated_cost"] == 0.0012
     assert "endpoint_config" not in payload["run"]
     assert "judge_config" not in payload["run"]
+    assert {"scored_count", "errored_count"} <= set(payload["summaries"][0])
 
     rows = list(csv.DictReader(io.StringIO(render_csv(run, results))))
     assert rows[0]["deepeval.bias.score"] == "0.8"
@@ -151,6 +153,56 @@ def test_html_report_is_self_contained_and_escaped(client, auth_headers, db):
     assert "input_tokens" in html
     assert "Estimated cost" in html
     assert "$0.001200" in html
+
+
+def test_html_report_reads_like_the_app(client, auth_headers, db):
+    from app.reports import render_html
+
+    _workspace, run, summaries, results = _completed_run(db)
+    summaries[0].scored_count = 6
+    summaries[0].errored_count = 1
+    summaries[0].pass_rate = 6 / 7
+    db.commit()
+
+    html = render_html(run, summaries, results)
+
+    # Display names, not raw keys; the run mode in the wizard's words.
+    assert "deepeval.bias" not in html
+    assert ">Bias<" in html
+    assert "Dataset answers" in html and "static" not in html
+    # Mean, median, one-decimal pass rate, counts, threshold with direction.
+    assert "median 0.800" in html
+    assert "85.7%" in html
+    assert "6 scored · 1 errored" in html
+    assert "passes at ≤ 0.5" in html
+    assert "Lower is better" in html
+    # Lower-is-better means are drawn inverted, as in the app's chart.
+    assert "Bias (inverted)" in html
+    assert ">0.200</text>" in html
+    # Row numbers are 1-based; static rows show processing time, not latency.
+    assert "<td>1</td>" in html
+    assert "Processing time" in html and "Latency" not in html
+    # JSON blocks keep non-ASCII text readable and still escape HTML.
+    assert "Tiếng Việt" in html
+    assert "\\u1ebf" not in html
+    assert "Trusted &lt;fact&gt;" in html
+
+
+def test_html_report_keeps_a_metric_that_never_scored(client, auth_headers, db):
+    from app.reports import render_html
+
+    _workspace, run, summaries, results = _completed_run(db)
+    for name in ("mean", "min", "max", "p50", "pass_rate"):
+        setattr(summaries[0], name, None)
+    summaries[0].scored_count = 0
+    summaries[0].errored_count = 1
+    db.commit()
+
+    html = render_html(run, summaries, results)
+
+    assert "0 scored · 1 errored" in html
+    assert "n/a (nothing scored)" in html
+    assert "Bias (inverted)" not in html  # no mean, no bar
 
 
 def test_agent_report_details_omit_empty_normalizer_boilerplate():
@@ -341,8 +393,10 @@ def test_results_are_paginated_without_heavy_details(client, auth_headers, db):
     assert [row["row_index"] for row in page["results"]] == [1, 2]
     # An empty details object has nothing to drill into.
     assert [row["has_details"] for row in page["results"]] == [False, False]
-    # Scores 0.8, 0.1, 0.3, 0.95 land in buckets 4, 0, 1, 4; the null is skipped.
-    assert page["score_buckets"] == [1, 1, 0, 0, 2]
+    # Bias is lower-is-better, so scores 0.8, 0.1, 0.3, 0.95 count as 0.2,
+    # 0.9, 0.7, 0.05: buckets 1, 4, 3, 0 (0.2 exactly on its edge). The null
+    # is skipped.
+    assert page["score_buckets"] == [1, 1, 0, 1, 1]
     assert client.get(f"{base}?limit=501", headers=auth_headers).status_code == 422
 
 
@@ -363,6 +417,9 @@ def test_results_filter_failures_and_sort_by_metric_direction(
     assert [row["input"] for row in failures["results"]] == ["row 2"]
     # Lower is better: best first, unscored last.
     assert [row["row_index"] for row in ordered["results"]] == [1, 0, 2, 3]
+    unknown = client.get(f"{base}?sort=ragas.faithfulness", headers=auth_headers)
+    assert unknown.status_code == 422
+    assert "deepeval.bias" in unknown.json()["detail"]
 
 
 def test_result_detail_is_tenant_scoped(client, auth_headers, db):
@@ -401,6 +458,14 @@ def test_csv_exports_neutralise_formulas(client, auth_headers, db):
     for formula in ('=HYPERLINK("x")', "+1", "-5", "@SUM(A1)", "\tx", "\rx"):
         assert csv_safe(formula) == "'" + formula
     assert csv_safe("hello") == "hello"
+    # Importers that trim leading whitespace would still run these.
+    for formula in (' =HYPERLINK("x")', "\n+1", "  @SUM(A1)"):
+        assert csv_safe(formula) == "'" + formula
+    assert csv_safe("  plain") == "  plain"
+    from app.datasets import _csv_unescaped
+
+    for value in ('=HYPERLINK("x")', ' =HYPERLINK("x")', "\n+1", "  plain", "'quoted"):
+        assert _csv_unescaped(csv_safe(value)) == value
     assert csv_safe(-5) == -5
     assert csv_safe(None) is None
 

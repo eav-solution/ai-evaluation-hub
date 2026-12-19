@@ -10,7 +10,9 @@ FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 def _csv_unescaped(value):
     """Undo reports.csv_safe, so an exported CSV uploads with its own values."""
-    if isinstance(value, str) and value[:1] == "'" and value[1:2] in FORMULA_PREFIXES:
+    if isinstance(value, str) and value[:1] == "'" and (
+        value[1:2] in FORMULA_PREFIXES or value[1:].lstrip()[:1] in FORMULA_PREFIXES
+    ):
         return value[1:]
     return value
 

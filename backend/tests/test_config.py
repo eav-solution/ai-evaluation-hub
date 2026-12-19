@@ -38,7 +38,9 @@ def test_compose_keeps_data_services_local_and_secrets_out_of_the_file():
             assert str(port).startswith("127.0.0.1:"), (name, port)
     text = path.read_text()
     assert "dev-secret-change-me" not in text
-    assert "JWT_SECRET: ${JWT_SECRET:?" in text
+    assert text.count("JWT_SECRET: ${JWT_SECRET:?") == 3
+    # Without it, saving a provider key fails; refuse to start instead.
+    assert text.count("FERNET_KEY: ${FERNET_KEY:?") == 3
 
 
 def test_test_suite_refuses_non_test_database():

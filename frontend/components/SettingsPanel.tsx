@@ -112,11 +112,17 @@ export function SettingsPanel({workspaceId}: {workspaceId: string}) {
               </span>
               <button
                 className="ghost"
+                aria-label={`Remove ${connection.name}`}
                 onClick={async () => {
-                  await api(
-                    `/api/workspaces/${workspaceId}/provider-connections/${connection.id}`,
-                    {method: "DELETE"},
-                  );
+                  setError("");
+                  try {
+                    await api(
+                      `/api/workspaces/${workspaceId}/provider-connections/${connection.id}`,
+                      {method: "DELETE"},
+                    );
+                  } catch (reason) {
+                    setError(reason instanceof Error ? reason.message : "Could not remove the connection");
+                  }
                   refresh();
                 }}
               >
@@ -145,44 +151,58 @@ export function SettingsPanel({workspaceId}: {workspaceId: string}) {
           </label>
           {isCustom && (
             <>
-              <input
-                placeholder="Connection name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                required
-              />
-              <input
-                placeholder="Base URL (e.g. http://localhost:11434/v1)"
-                value={baseUrl}
-                onChange={(event) => setBaseUrl(event.target.value)}
-                required
-              />
-              <p className="muted">
-                From a Docker deployment, reach a service on the host via{" "}
-                <code>http://host.docker.internal:11434/v1</code>, not{" "}
-                <code>localhost</code>.
+              <label>
+                Connection name
+                <input
+                  placeholder="Connection name"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  required
+                />
+              </label>
+              <label>
+                Base URL
+                <input
+                  placeholder="Base URL (e.g. https://gateway.example.com/v1)"
+                  value={baseUrl}
+                  onChange={(event) => setBaseUrl(event.target.value)}
+                  required
+                  aria-describedby="base-url-hint"
+                />
+              </label>
+              <p className="muted" id="base-url-hint">
+                Local and private addresses (<code>localhost</code>, LAN IPs, and from a Docker
+                deployment <code>http://host.docker.internal:11434/v1</code> for a service on the
+                host) work only when the server sets <code>ALLOW_PRIVATE_ENDPOINTS=true</code>.
               </p>
-              <input
-                type="password"
-                placeholder="API key (optional)"
-                value={apiKey}
-                onChange={(event) => setApiKey(event.target.value)}
-              />
+              <label>
+                API key (optional)
+                <input
+                  type="password"
+                  placeholder="API key (optional)"
+                  value={apiKey}
+                  onChange={(event) => setApiKey(event.target.value)}
+                />
+              </label>
             </>
           )}
           {!isCustom && (
-            <input
-              type="password"
-              placeholder="API key"
-              value={apiKey}
-              onChange={(event) => setApiKey(event.target.value)}
-              required
-              minLength={4}
-            />
+            <label>
+              API key
+              <input
+                type="password"
+                placeholder="API key"
+                value={apiKey}
+                onChange={(event) => setApiKey(event.target.value)}
+                required
+                minLength={4}
+              />
+            </label>
           )}
           {formError && <p className="notice error">{formError}</p>}
           <button className="primary" disabled={busy}>
-            {busy ? "Verifying…" : "Save connection"}
+            {/* Only OpenAI-compatible connections are checked before saving. */}
+            {busy ? (isCustom ? "Verifying…" : "Saving…") : "Save connection"}
           </button>
         </form>
       </section>
@@ -198,8 +218,17 @@ export function SettingsPanel({workspaceId}: {workspaceId: string}) {
           ))}
         </div>
         <form className="inline-form" onSubmit={addMember}>
-          <input name="email" type="email" placeholder="Existing user email" required />
-          <select name="role"><option value="member">Member</option><option value="owner">Owner</option></select>
+          <input
+            name="email"
+            type="email"
+            placeholder="Existing user email"
+            aria-label="Email of an existing user"
+            required
+          />
+          <select name="role" aria-label="Role">
+            <option value="member">Member</option>
+            <option value="owner">Owner</option>
+          </select>
           <button className="primary">Add member</button>
         </form>
       </section>

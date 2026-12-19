@@ -375,7 +375,7 @@ def test_document_mode_skips_items_without_supporting_context(
     assert saved.status == "failed"
     assert saved.generated_count == 0
     assert saved.unit_errors == [
-        {"unit": 0, "error": "No generated records had supporting context"}
+        {"unit": 1, "error": "No generated records had supporting context"}
     ]
     assert db.query(GenerationRecord).filter_by(job_id=job.id).count() == 0
 

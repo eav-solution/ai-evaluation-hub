@@ -1,4 +1,7 @@
 from app.model_benchmarks import CATALOG
+from app.model_benchmarks.private_catalog import PRIVATE_CATALOG
+from app.model_benchmarks.types import PrivateBenchmarkCatalog
+from app.model_benchmarks.validation import validate_private_catalog
 
 
 def test_model_benchmarks_requires_login(client):
@@ -31,5 +34,7 @@ def test_private_benchmarks_requires_login(client):
 
 def test_private_benchmarks_returns_shipped_catalog(client, auth_headers):
     payload = client.get("/api/model-benchmarks/private", headers=auth_headers).json()
-    assert payload["configurations"] == [] and payload["results"] == []
-    assert payload["last_updated_at"]
+    assert payload["configurations"] and payload["results"]
+    assert len(payload["results"]) == len(PRIVATE_CATALOG.results)
+    assert payload["last_updated_at"] == PRIVATE_CATALOG.last_updated_at.isoformat()
+    validate_private_catalog(PrivateBenchmarkCatalog.model_validate(payload), CATALOG)

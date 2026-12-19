@@ -870,3 +870,127 @@ def test_concurrent_claims_of_one_run_have_one_winner(db, wait_for_lock_wait):
     db.expire_all()
     stored = db.get(Run, run_id)
     assert (stored.status, stored.attempt) == ("running", 1)
+
+
+def test_summaries_count_errored_rows_and_keep_fully_errored_metrics(
+    db, monkeypatch
+):
+    import json
+    from dataclasses import replace
+
+    from app import storage, tasks
+    from app.evals.base import MetricScore
+    from app.models import Run, RunSummary
+
+    run = _one_row_run(db, name="Honest summary")
+    run.metric_config = {
+        "metrics": [
+            {"key": "test.score", "threshold": 0.5},
+            {"key": "test.broken", "threshold": 0.5},
+        ]
+    }
+    db.commit()
+    rows = [
+        {"prompt": "one", "answer": "a"},
+        {"prompt": "two", "answer": "b"},
+        {"prompt": "three", "answer": "c"},
+        {"prompt": "four"},  # no answer: the whole row errors
+    ]
+    monkeypatch.setattr(storage, "get_object", lambda key: json.dumps(rows).encode())
+
+    def score(row, judge, config):
+        if row.input != "one":
+            raise RuntimeError("judge timed out")
+        return MetricScore("test.score", 0.9, "ok", True)
+
+    def broken(row, judge, config):
+        raise RuntimeError("always fails")
+
+    monkeypatch.setattr(
+        tasks,
+        "METRICS",
+        {
+            "test.score": _score_adapter(score),
+            "test.broken": replace(_score_adapter(broken), key="test.broken"),
+        },
+    )
+
+    tasks.evaluate_run.run(run.id)
+
+    db.expire_all()
+    assert db.get(Run, run.id).status == "completed"  # status rules unchanged
+    summaries = {
+        item.metric_key: item
+        for item in db.query(RunSummary).filter_by(run_id=run.id)
+    }
+    scored = summaries["test.score"]
+    # One of four rows scored: the pass rate is over that row, and says so.
+    assert (scored.mean, scored.pass_rate) == (0.9, 1.0)
+    assert (scored.scored_count, scored.errored_count) == (1, 3)
+    broken_summary = summaries["test.broken"]
+    assert broken_summary.mean is None and broken_summary.p50 is None
+    assert broken_summary.pass_rate is None
+    assert broken_summary.threshold == 0.5
+    assert (broken_summary.scored_count, broken_summary.errored_count) == (0, 4)
+
+
+def test_run_failing_midway_keeps_summaries_of_scored_rows(db, monkeypatch):
+    import json
+
+    from app import storage, tasks
+    from app.evals.base import MetricScore
+    from app.models import Run, RunSummary
+
+    run = _one_row_run(db, name="Fails midway")
+    rows = [{"prompt": "one", "answer": "a"}, {"prompt": "two", "answer": "b"}]
+    monkeypatch.setattr(storage, "get_object", lambda key: json.dumps(rows).encode())
+    monkeypatch.setattr(
+        tasks,
+        "METRICS",
+        {
+            "test.score": _score_adapter(
+                lambda row, judge, config: MetricScore("test.score", 0.7, "ok", True)
+            )
+        },
+    )
+    original = tasks._write_result_sample
+
+    def write(result, sample):
+        if sample.input == "two":
+            raise RuntimeError("storage went away")
+        original(result, sample)
+
+    monkeypatch.setattr(tasks, "_write_result_sample", write)
+
+    tasks.evaluate_run.run(run.id)
+
+    db.expire_all()
+    stored = db.get(Run, run.id)
+    assert stored.status == "failed"
+    assert stored.error == "storage went away"
+    summary = db.query(RunSummary).filter_by(run_id=run.id).one()
+    assert (summary.mean, summary.scored_count, summary.errored_count) == (0.7, 1, 0)
+
+
+def test_row_errors_do_not_expose_pydantic_internals():
+    from app.evals.normalizers import normalize_sample
+    from app.tasks import _error_text
+
+    try:
+        normalize_sample(
+            "agent_trace",
+            {"i": "x", "a": "y", "t": '[{"bad": 1}]'},
+            {"input": "i", "actual_output": "a", "agent_trace": "t"},
+        )
+    except Exception as exc:
+        message = _error_text(exc)
+    else:
+        raise AssertionError("expected a validation error")
+
+    assert message == (
+        "agent_trace.0.type: Field required; "
+        "agent_trace.0.bad: Extra inputs are not permitted"
+    )
+    assert _error_text(ValueError("Mapped input value is missing")) == (
+        "Mapped input value is missing"
+    )

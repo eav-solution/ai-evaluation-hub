@@ -502,7 +502,7 @@ def test_context_relevance_needs_both_ratings_without_replays(monkeypatch):
         actual_output="1879",
         retrieval_contexts=["Einstein was born in 1879 in Ulm."],
     )
-    with pytest.raises(ValueError, match="both ratings"):
+    with pytest.raises(ValueError, match="both ratings; the judge call failed: .*boom"):
         ragas.score_metric("context_relevance", row, judge, {})
     assert len(calls) == 2  # one failed rating, one good one; nothing replayed
 
@@ -708,3 +708,197 @@ def test_ragas_judge_uses_configured_max_tokens(monkeypatch):
     monkeypatch.setattr(settings, "judge_max_tokens", 777)
     llm = ragas_llm(JudgeConfig("openai", "judge", "key"))
     assert llm.model_args["max_tokens"] == 777
+
+
+# --- Review 2026-12-19 ------------------------------------------------------
+
+
+def test_inverted_metric_passes_a_score_exactly_at_its_threshold():
+    from app.evals.base import JudgeConfig
+    from app.evals.deepeval import _make_metric
+
+    metric = _make_metric(
+        "hallucination", JudgeConfig("openai", "judge", "key"), {"threshold": 0.7}
+    )
+    # 7 of 10 contexts contradicted: upstream scores 3 / 10, the hub shows 0.7.
+    assert 1 - 3 / 10 == 0.7
+    assert 3 / 10 >= metric.threshold == 0.3
+
+
+def test_threshold_description_follows_the_score_direction():
+    from app.evals.registry import METRICS
+
+    def description(key):
+        return METRICS[key].config_schema()["properties"]["threshold"]["description"]
+
+    for key in ("deepeval.toxicity", "deepeval.hallucination", "ragas.noise_sensitivity"):
+        assert "at or below" in description(key), key
+    assert "at or above" in description("deepeval.faithfulness")
+
+
+def _loop_trace(*events):
+    from app.evals.samples import AgentTraceSample
+
+    return AgentTraceSample(input="q", actual_output="done", agent_trace=list(events))
+
+
+def test_loop_detection_sample_scores_and_default_threshold():
+    from app.evals.normalizers import normalize_sample
+    from app.evals.registry import METRICS
+    from tests.test_remaining_metrics import _rows
+
+    adapter = METRICS["deepeval.agent_loop_detection"]
+    config = adapter.default_config()
+    mapping = {field: field for field in ("input", "actual_output", "agent_trace")}
+    results = [
+        adapter.score(normalize_sample("agent_trace", row, mapping), None, config)
+        for row in _rows("agentic/trace/deepeval_agent_loop_detection.json")
+    ]
+    assert [(r.score, r.passed) for r in results] == [
+        (1.0, True), (0.35, False), (0.6, False)
+    ]
+    # Three identical calls: the mildest repetition, 0.40 x 0.5 lost.
+    mild = adapter.score(
+        _loop_trace(*[{"type": "tool", "name": "search", "input": {"q": "a"}}] * 3),
+        None,
+        config,
+    )
+    assert (mild.score, mild.passed) == (0.8, False)
+
+
+def test_loop_detection_reads_common_event_type_spellings():
+    from app.evals.deepeval import score_metric
+
+    calls = [{"type": "Tool_Call", "name": "search", "input": {"q": "a"}}] * 6
+    assert score_metric("agent_loop_detection", _loop_trace(*calls), None, {}).score == 0.6
+
+
+def test_empty_answers_are_scored_not_errors():
+    from app.evals.deepeval import score_metric
+    from app.evals.samples import AgentTraceSample, SingleTurnSample
+
+    miss = score_metric(
+        "exact_match",
+        SingleTurnSample(input="", actual_output="", expected_output="a"),
+        None,
+        {"threshold": 1.0},
+    )
+    assert (miss.score, miss.passed) == (0.0, False)
+    with pytest.raises(ValueError, match="needs an expected output"):
+        score_metric(
+            "exact_match",
+            SingleTurnSample(input="q", actual_output="", expected_output="  "),
+            None,
+            {},
+        )
+    trace = AgentTraceSample(
+        input="q", actual_output="", agent_trace=[{"type": "tool", "name": "a"}],
+        tools_called=[],
+    )
+    assert score_metric("agent_loop_detection", trace, None, {}).score == 1.0
+    allowed = score_metric(
+        "tool_permission", trace, None, {"allowed_tools": ["a"], "threshold": 1.0}
+    )
+    assert (allowed.score, allowed.passed) == (1.0, True)
+
+
+def test_conversation_tool_correctness_counts_calls_before_the_first_user_turn():
+    from app.evals.deepeval import score_metric
+    from app.evals.samples import ConversationSample
+
+    sample = ConversationSample.model_validate({
+        "turns": [
+            {"role": "assistant", "content": "Hi!", "tools_called": [{"name": "lookup"}]},
+            {"role": "user", "content": "Status?"},
+            {"role": "assistant", "content": "Shipped."},
+        ],
+        "expected_tools": ["lookup"],
+    })
+    assert score_metric("conversation_tool_correctness", sample, None, {}).score == 1.0
+
+
+def test_hallucination_accepts_retrieval_contexts_alone():
+    from app.evals.registry import METRICS
+
+    adapter = METRICS["deepeval.hallucination"]
+    assert adapter.missing_requirements({}, {"input", "actual_output", "retrieval_contexts"}) == frozenset()
+    assert adapter.missing_requirements({}, {"input", "actual_output"}) == {"context"}
+
+
+def test_json_correctness_needs_no_judge_and_follows_json_schema():
+    from app.evals.deepeval import score_metric
+    from app.evals.samples import SingleTurnSample
+
+    schema = {
+        "type": "object",
+        "properties": {"n": {"type": "integer"}, "o": {"type": "object", "additionalProperties": False}},
+        "required": ["n"],
+    }
+
+    def score(answer):
+        return score_metric(
+            "json_correctness",
+            SingleTurnSample(input="q", actual_output=answer),
+            None,
+            {"expected_schema": schema, "strict_mode": True, "threshold": 0.5},
+        )
+
+    assert score('{"n": 1.0, "extra": true}').score == 1.0
+    assert score('{"n": 1, "o": {"x": 1}}').score == 0.0
+    invalid = score('{"n": "1"}')
+    assert (invalid.score, invalid.passed) == (0.0, False)
+    assert "valid integer" in invalid.reason
+
+
+def test_semantic_similarity_floors_a_negative_cosine(monkeypatch):
+    from app.evals.registry import METRICS
+    from app.evals.samples import SingleTurnSample
+    from tests.test_remaining_metrics import _ragas
+
+    _ragas(monkeypatch, -0.2)
+    row = SingleTurnSample(input="q", actual_output="a", expected_output="b")
+    result = METRICS["ragas.semantic_similarity"].score(row, _judge_config(), {"threshold": 0.5})
+    assert (result.score, result.passed) == (0.0, False)
+
+
+def _judge_config():
+    from app.evals.base import JudgeConfig
+
+    return JudgeConfig("openai", "judge", "key")
+
+
+@pytest.mark.parametrize("name", ["context_precision", "context_recall", "factual_correctness"])
+def test_reference_metrics_refuse_a_blank_expected_output(monkeypatch, name):
+    from app.evals import ragas
+    from app.evals.samples import SingleTurnSample
+
+    monkeypatch.setattr(ragas, "_make_metric", lambda *args: pytest.fail("built a judge"))
+    row = SingleTurnSample(
+        input="q", actual_output="a", expected_output="  ", retrieval_contexts=["c"]
+    )
+    with pytest.raises(ValueError, match="needs an expected output"):
+        ragas.score_metric(name, row, _judge_config(), {})
+
+
+@pytest.mark.parametrize(
+    ("provider", "model", "expected"),
+    [
+        ("openai", "gpt-4.1-mini", {"max_tokens": 8192, "temperature": 0.01}),
+        ("openai", "o3-mini", {"max_completion_tokens": 8192}),
+        ("openai", "gpt-5.2", {"max_completion_tokens": 8192}),
+        ("openai_compatible", "qwen3-32b", {"max_tokens": 8192, "temperature": 0.01}),
+        ("openai_compatible", "openai/gpt-5", {"max_tokens": 8192}),
+        ("anthropic", "claude-sonnet-4-5", {"max_tokens": 8192, "temperature": 0.01}),
+        ("anthropic", "claude-opus-5", {"max_tokens": 8192}),
+        ("anthropic", "claude-unknown", {"max_tokens": 8192}),
+    ],
+)
+def test_deepeval_judge_pins_temperature_where_the_model_accepts_it(
+    monkeypatch, provider, model, expected
+):
+    from app.config import settings
+    from app.evals.base import JudgeConfig
+    from app.evals.judges import _sampling_args
+
+    monkeypatch.setattr(settings, "judge_max_tokens", 8192)
+    assert _sampling_args(JudgeConfig(provider, model, "key")) == expected

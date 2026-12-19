@@ -36,12 +36,13 @@ export function ModelBenchmarkDetails({
   const {headingRef, closeDetails} = useDetailsFocus(selection ? getSelectionKey(selection) : null, onClose);
 
   if (!selection) return null;
+  const title = selection.kind === "score" ? "Benchmark details" : "Model details";
 
   return (
     <DetailsDialog labelledBy="benchmark-details-title" onClose={closeDetails}>
       <header className="model-benchmark-details-header">
-        <h2 id="benchmark-details-title" ref={headingRef} tabIndex={-1}>Benchmark details</h2>
-        <button type="button" className="benchmark-details-close" onClick={closeDetails} aria-label="Close benchmark details">
+        <h2 id="benchmark-details-title" ref={headingRef} tabIndex={-1}>{title}</h2>
+        <button type="button" className="benchmark-details-close" onClick={closeDetails} aria-label={`Close ${title.toLowerCase()}`}>
           Close
         </button>
       </header>
@@ -178,7 +179,7 @@ function ModelDetails({selection}: {selection: Extract<DetailSelection, {kind: "
       <SourceDetails heading="Specification source" source={model.specification_source} archived={isArchived(model)} />
       <DetailSection heading="Pricing">
         <p><strong>Pricing status:</strong> {formatPricingStatus(model.pricing.status)}</p>
-        {model.pricing.bands.length === 0 ? <p>{formatPricingStatus(model.pricing.status)}</p> : model.pricing.bands.map((band) => (
+        {model.pricing.bands.map((band) => (
           <section className="benchmark-pricing-band" key={band.band_id}>
             <h4>{band.label}{band.is_base ? " (base)" : ""}</h4>
             <p>{band.condition}</p>

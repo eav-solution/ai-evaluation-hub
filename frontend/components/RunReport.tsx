@@ -19,12 +19,34 @@ import {
 import {api, download} from "@/lib/api";
 import {AuthImage} from "@/components/AuthImage";
 import {MetricInfoButton, MetricInfoModal} from "@/components/MetricInfoModal";
-import type {Metric, Run, RunResultDetail, RunResultPage} from "@/lib/types";
+import {
+  RUN_MODE_LABELS,
+  type Metric,
+  type MetricInfo,
+  type Run,
+  type RunResultDetail,
+  type RunResultPage,
+  type Summary,
+} from "@/lib/types";
 
 const PAGE_SIZE = 100;
 
 export function metricLabel(metricsByKey: Map<string, Metric>, key: string): string {
   return metricsByKey.get(key)?.display_name ?? key;
+}
+
+// One format for pass rates everywhere (app, HTML report): one decimal.
+export function passRateText(
+  summary: Summary,
+  direction?: MetricInfo["score_direction"],
+): string {
+  if (summary.pass_rate === null) {
+    return summary.threshold === null ? "No threshold" : "No pass rate: nothing scored";
+  }
+  const rate = `${(summary.pass_rate * 100).toFixed(1)}% pass`;
+  if (summary.threshold === null) return rate;
+  const sign = direction === "lower_is_better" ? "≤ " : direction === "higher_is_better" ? "≥ " : "";
+  return `${rate} · passes at ${sign}${summary.threshold}`;
 }
 
 type ResultContentBlock =
@@ -40,8 +62,17 @@ function isResultContentBlock(block: unknown): block is ResultContentBlock {
   );
 }
 
-function ContentBlocks({blocks, workspaceId}: {blocks: unknown; workspaceId: string}) {
+function ContentBlocks({
+  blocks,
+  label,
+  workspaceId,
+}: {
+  blocks: unknown;
+  label: string;
+  workspaceId: string;
+}) {
   if (!Array.isArray(blocks)) return null;
+  let images = 0;
   return blocks.filter(isResultContentBlock).map((block, index) =>
     block.type === "text" ? (
       <p key={`text-${index}`}>{block.text}</p>
@@ -49,7 +80,7 @@ function ContentBlocks({blocks, workspaceId}: {blocks: unknown; workspaceId: str
       <AuthImage
         key={`image-${index}`}
         path={`/api/workspaces/${workspaceId}/assets/${block.asset_id}`}
-        alt="result image"
+        alt={`${label} image ${(images += 1)}`}
       />
     ),
   );
@@ -271,6 +302,7 @@ function ResultMetadata({path, version, workspaceId}: {path: string; version: st
           <strong>Input blocks</strong>
           <ContentBlocks
             blocks={detailView.inputBlocks}
+            label="Input"
             workspaceId={workspaceId}
           />
         </div>
@@ -280,6 +312,7 @@ function ResultMetadata({path, version, workspaceId}: {path: string; version: st
           <strong>Output blocks</strong>
           <ContentBlocks
             blocks={detailView.outputBlocks}
+            label="Output"
             workspaceId={workspaceId}
           />
         </div>
@@ -353,9 +386,11 @@ function ResultMetadata({path, version, workspaceId}: {path: string; version: st
 export function RunReport({
   workspaceId,
   runId,
+  onDeleted,
 }: {
   workspaceId: string;
   runId: string;
+  onDeleted?: () => void;
 }) {
   const [run, setRun] = useState<Run | null>(null);
   const [page, setPage] = useState<RunResultPage | null>(null);
@@ -365,6 +400,8 @@ export function RunReport({
   const [failuresOnly, setFailuresOnly] = useState(false);
   const [sortMetric, setSortMetric] = useState("");
   const [error, setError] = useState("");
+  // Failed user actions (cancel, delete, download); polling never clears it.
+  const [actionError, setActionError] = useState("");
   const base = `/api/workspaces/${workspaceId}/runs/${runId}`;
   // Rows only change when the run makes progress or changes status.
   const runVersion = run ? `${run.status}:${run.progress_done}` : "";
@@ -407,7 +444,9 @@ export function RunReport({
     function load() {
       api<RunResultPage>(`${base}/results?${query}`)
         .then((next) => {
-          if (!cancelled) setPage(next);
+          if (cancelled) return;
+          setPage(next);
+          setError("");
         })
         .catch((reason) => {
           if (cancelled) return;
@@ -426,13 +465,32 @@ export function RunReport({
   }, [base, runVersion, offset, failuresOnly, sortMetric]);
 
   async function cancelRun() {
+    setActionError("");
     try {
       setRun(await api<Run>(`${base}/cancel`, {method: "POST"}));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not cancel the run");
+      setActionError(reason instanceof Error ? reason.message : "Could not cancel the run");
       // The run may have finished meanwhile: show its real state.
       api<Run>(base).then(setRun).catch(() => undefined);
     }
+  }
+
+  async function deleteRun(name: string) {
+    if (!window.confirm(`Delete run "${name}" and all its results? This cannot be undone.`)) return;
+    setActionError("");
+    try {
+      await api(base, {method: "DELETE"});
+      onDeleted?.();
+    } catch (reason) {
+      setActionError(reason instanceof Error ? reason.message : "Could not delete the run");
+    }
+  }
+
+  function save(path: string, filename: string) {
+    setActionError("");
+    download(`${base}/${path}`, filename).catch((reason) => {
+      setActionError(reason instanceof Error ? reason.message : "Download failed");
+    });
   }
 
   useEffect(() => {
@@ -456,12 +514,12 @@ export function RunReport({
     () =>
       (run?.summaries ?? []).flatMap((summary) => {
         const direction = metricsByKey.get(summary.metric_key)?.info.score_direction;
-        if (!direction) return [];
+        const mean = summary.mean;
+        if (!direction || mean === null) return [];
         return [{
           ...summary,
-          raw_mean: summary.mean,
-          comparison_score:
-            direction === "lower_is_better" ? 1 - summary.mean : summary.mean,
+          raw_mean: mean,
+          comparison_score: direction === "lower_is_better" ? 1 - mean : mean,
           score_direction: direction,
         }];
       }),
@@ -500,7 +558,7 @@ export function RunReport({
     <div className="stack">
       <header className="page-header">
         <div>
-          <p className="eyebrow">{run.mode} evaluation</p>
+          <p className="eyebrow">{RUN_MODE_LABELS[run.mode] ?? run.mode}</p>
           <h1>{run.name}</h1>
           <div className="status-line">
             <span className={`status ${run.status}`}>{run.status}</span>
@@ -516,9 +574,14 @@ export function RunReport({
               Cancel
             </button>
           )}
-          <button onClick={() => download(`${base}/report.html`, `${run.name}.html`)}>HTML</button>
-          <button onClick={() => download(`${base}/results.csv`, `${run.name}.csv`)}>CSV</button>
-          <button onClick={() => download(`${base}/results.json`, `${run.name}.json`)}>JSON</button>
+          <button aria-label="Download HTML report" onClick={() => save("report.html", `${run.name}.html`)}>HTML report</button>
+          <button aria-label="Download CSV results" onClick={() => save("results.csv", `${run.name}.csv`)}>CSV</button>
+          <button aria-label="Download JSON results" onClick={() => save("results.json", `${run.name}.json`)}>JSON</button>
+          {run.status !== "running" && (
+            <button className="danger" onClick={() => deleteRun(run.name)}>
+              Delete
+            </button>
+          )}
         </div>
       </header>
 
@@ -526,29 +589,33 @@ export function RunReport({
         <div className="progress"><span style={{width: `${run.progress_total ? run.progress_done / run.progress_total * 100 : 2}%`}} /></div>
       )}
       {error && <p className="notice error">{error}</p>}
+      {actionError && <p className="notice error">{actionError}</p>}
       {run.error && <p className="notice error">{run.error}</p>}
 
       <div className="summary-grid">
-        {run.summaries.map((summary) => (
-          <article className="summary-card" key={summary.metric_key}>
-            <small>{summary.metric_key}</small>
-            {metricsByKey.get(summary.metric_key) && (
-              <MetricInfoButton
-                metric={metricsByKey.get(summary.metric_key)!}
-                onOpen={setActiveMetric}
-              />
-            )}
-            <strong>{summary.mean.toFixed(3)}</strong>
-            <span>{summary.pass_rate === null ? "No threshold" : `${(summary.pass_rate * 100).toFixed(0)}% pass`}</span>
-            <span>
-              {metricsByKey.get(summary.metric_key)?.info.score_direction === "lower_is_better"
-                ? "Lower is better"
-                : metricsByKey.get(summary.metric_key)?.info.score_direction === "higher_is_better"
-                  ? "Higher is better"
-                  : "Direction unavailable"}
-            </span>
-          </article>
-        ))}
+        {run.summaries.map((summary) => {
+          const metric = metricsByKey.get(summary.metric_key);
+          const direction = metric?.info.score_direction;
+          return (
+            <article className="summary-card" key={summary.metric_key}>
+              <small>{metricLabel(metricsByKey, summary.metric_key)}</small>
+              {metric && <MetricInfoButton metric={metric} onOpen={setActiveMetric} />}
+              <strong>{summary.mean === null ? "—" : summary.mean.toFixed(3)}</strong>
+              {summary.p50 !== null && <span>Median {summary.p50.toFixed(3)}</span>}
+              <span>{passRateText(summary, direction)}</span>
+              {summary.scored_count !== null && (
+                <span>{summary.scored_count} scored · {summary.errored_count ?? 0} errored</span>
+              )}
+              <span>
+                {direction === "lower_is_better"
+                  ? "Lower is better"
+                  : direction === "higher_is_better"
+                    ? "Higher is better"
+                    : "Direction unavailable"}
+              </span>
+            </article>
+          );
+        })}
       </div>
 
       <MetricInfoModal metric={activeMetric} onClose={() => setActiveMetric(null)} />
@@ -575,14 +642,17 @@ export function RunReport({
           </ResponsiveContainer>
         </section>
         <section className="panel chart-panel">
-          <h2>Score distribution</h2>
+          <h2>Metric score distribution</h2>
+          <p className="muted">
+            Every metric score of every row, higher is better: lower-is-better metrics count as 1 − score.
+          </p>
           <ResponsiveContainer width="100%" height={260}>
             <BarChart data={histogram}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} />
-              <XAxis dataKey="range" label={{value: "Score range", position: "insideBottom", offset: -4}} />
-              <YAxis allowDecimals={false} label={{value: "Count", angle: -90, position: "insideLeft"}} />
+              <XAxis dataKey="range" label={{value: "Score (higher is better)", position: "insideBottom", offset: -4}} />
+              <YAxis allowDecimals={false} label={{value: "Metric scores", angle: -90, position: "insideLeft"}} />
               <Tooltip />
-              <Bar dataKey="count" fill="var(--green)" radius={[7, 7, 0, 0]} />
+              <Bar dataKey="count" name="Metric scores" fill="var(--primary)" radius={[7, 7, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </section>
@@ -612,18 +682,18 @@ export function RunReport({
         <div className="table-controls">
           <h2>Row results <span className="muted">({total})</span></h2>
           <label className="check"><input type="checkbox" checked={failuresOnly} onChange={(event) => { setFailuresOnly(event.target.checked); setOffset(0); }} /> Failures only</label>
-          <label>Sort by<select value={sortMetric} onChange={(event) => { setSortMetric(event.target.value); setOffset(0); }}><option value="">Dataset order</option>{metricKeys.map((key) => <option key={key}>{key}</option>)}</select></label>
+          <label>Sort by<select value={sortMetric} onChange={(event) => { setSortMetric(event.target.value); setOffset(0); }}><option value="">Dataset order</option>{metricKeys.map((key) => <option key={key} value={key}>{metricLabel(metricsByKey, key)}</option>)}</select></label>
         </div>
         <div className="table-wrap">
           <table>
-            <thead><tr><th>#</th><th>Input / output</th>{metricKeys.map((key) => <th key={key}>{key}</th>)}<th>Latency</th></tr></thead>
+            <thead><tr><th>#</th><th>Input / output</th>{metricKeys.map((key) => <th key={key}>{metricLabel(metricsByKey, key)}</th>)}<th>{run.mode === "endpoint" ? "Endpoint latency" : "Processing time"}</th></tr></thead>
             <tbody>
               {rows.map((row) => {
                 const hasMetadata =
                   row.has_details || row.usage !== null || row.estimated_cost !== null;
                 return (
                   <tr key={row.id}>
-                    <td>{row.row_index}</td>
+                    <td>{row.row_index + 1}</td>
                     <td className="copy-cell">
                       <strong>{row.input}</strong>
                       <p>{row.actual}</p>
@@ -646,7 +716,7 @@ export function RunReport({
                       return (
                         <td key={key}>
                           <span
-                            className={`score ${score?.passed === false ? "bad" : "good"}`}
+                            className={`score${score?.passed === true ? " good" : score?.passed === false ? " bad" : ""}`}
                           >
                             {score?.in_progress ? "Scoring…" : (score?.score?.toFixed(3) ?? "—")}
                           </span>

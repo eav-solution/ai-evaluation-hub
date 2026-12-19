@@ -7,11 +7,17 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from app.datasets import FORMULA_PREFIXES
+from app.evals.registry import METRICS
 from app.models import Run, RunResult, RunSummary
 
 _environment = Environment(
     loader=FileSystemLoader(Path(__file__).parent / "templates"),
     autoescape=select_autoescape(("html",)),
+)
+# Readable JSON for <pre> blocks: keeps non-ASCII text (Vietnamese) as is.
+# Returns a plain str, so autoescape still escapes it.
+_environment.filters["pretty_json"] = lambda value: json.dumps(
+    value, ensure_ascii=False, indent=2, default=str
 )
 
 
@@ -191,6 +197,8 @@ def build_payload(
                 "p50": item.p50,
                 "pass_rate": item.pass_rate,
                 "threshold": item.threshold,
+                "scored_count": item.scored_count,
+                "errored_count": item.errored_count,
             }
             for item in summaries
         ],
@@ -215,9 +223,13 @@ def _result_payload(item: RunResult) -> dict:
 
 
 def csv_safe(value):
-    """Prefix text a spreadsheet would run as a formula (OWASP CSV injection).
-    Numbers, booleans and None pass through unchanged."""
-    if isinstance(value, str) and value.startswith(FORMULA_PREFIXES):
+    """Prefix text a spreadsheet would run as a formula (OWASP CSV injection),
+    also after leading spaces an importer may trim. Numbers, booleans and None
+    pass through unchanged."""
+    if isinstance(value, str) and (
+        value.startswith(FORMULA_PREFIXES)
+        or value.lstrip().startswith(FORMULA_PREFIXES)
+    ):
         return "'" + value
     return value
 
@@ -296,6 +308,13 @@ def iter_csv(run: Run, results: Iterable[RunResult]) -> Iterator[str]:
         output.truncate()
 
 
+MODE_LABELS = {
+    "static": "Dataset answers",
+    "endpoint": "Live endpoint",
+    "ingestion": "Sample submitted through the API",
+}
+
+
 def render_html(
     run: Run,
     summaries: list[RunSummary],
@@ -303,21 +322,44 @@ def render_html(
 ) -> str:
     template = _environment.get_template("report.html")
     metric_keys = [item["key"] for item in run.metric_config["metrics"]]
-    chart = [
-        {
-            "key": item.metric_key,
-            "mean": item.mean,
-            "width": max(0, min(100, item.mean * 100)),
-        }
-        for item in summaries
-    ]
+    # Historical metrics missing from the registry keep their raw key.
+    labels = {
+        key: METRICS[key].display_name if key in METRICS else key
+        for key in metric_keys
+    }
+    directions = {
+        key: METRICS[key].info.get("score_direction") if key in METRICS else None
+        for key in metric_keys
+    }
+    # Same picture as the app's "Comparable quality" chart: higher is better,
+    # lower-is-better means shown as 1 - mean, unknown directions left out.
+    chart = []
+    for item in summaries:
+        direction = directions.get(item.metric_key)
+        if item.mean is None or direction not in {"higher_is_better", "lower_is_better"}:
+            continue
+        inverted = direction == "lower_is_better"
+        quality = 1 - item.mean if inverted else item.mean
+        label = labels.get(item.metric_key, item.metric_key)
+        chart.append(
+            {
+                "label": label + (" (inverted)" if inverted else ""),
+                "quality": quality,
+                "inverted": inverted,
+                "width": max(0, min(100, quality * 100)),
+            }
+        )
     return template.render(
         run=run,
+        mode_label=MODE_LABELS.get(run.mode, run.mode),
+        latency_label="Endpoint latency" if run.mode == "endpoint" else "Processing time",
         summaries=summaries,
         results=results,
         detail_views={
             item.id: _result_detail_view(item.details) for item in results
         },
         metric_keys=metric_keys,
+        labels=labels,
+        directions=directions,
         chart=chart,
     )

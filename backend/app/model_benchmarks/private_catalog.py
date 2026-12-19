@@ -1,10 +1,14 @@
-"""Owner-run benchmark results, recorded by run configuration.
+"""Benchmark results run outside the hub, recorded by run configuration.
+
+A static catalog checked into this repository and shown to every signed-in user; it is not
+anyone's run history.
 
 To record a result:
 1. Add a RunConfiguration if this model/precision/engine/harness combination is new.
 2. Add a PrivateBenchmarkResult for (configuration, benchmark).
 3. Bump `last_updated_at` (no result may have run_at after it).
 Never delete records: results of archived models stay and show under Older models.
+A result whose setup has a "Not ranked" detail is listed without a rank; the detail says why.
 """
 
 from datetime import date
@@ -84,30 +88,34 @@ CONFIGURATIONS = (
         "fixed answer-first extractor: 90.13% (the doc's 88.92% used the old last-letter extractor). "
         "MathVista + DocVQA added 13/12. MMMU first run (12/12) INVALIDATED: dataset options field is "
         "JSON-encoded string — enumerate() yielded char-garbage choices (46.22% meaningless); v2 "
-        "recorded 13/12 (78.56). AIME-24/25 + GPQA 16k re-runs completed 12/13 but truncated 12.6-16.7% "
-        "— superseded by the 32k arm below, which is the recorded budget for reasoning benchmarks.",
+        "recorded 13/12 (78.56). AIME-24/25 + GPQA 16k re-runs completed 13/12 but truncated 12.6-16.7% "
+        "— superseded by the 32k configuration, which holds the reasoning benchmarks. LiveCodeBench v6 "
+        "@16k effort high finished 19/12 (pass@1 62.56) but truncation 16.3% > 10% — NOT recorded, "
+        "pending owner budget decision (accept lower bound vs 32k rerun); raw data "
+        "~/llmbench/qwen4_ab/ninfer-q4-lcb16k-high/.",
     ),
     RunConfiguration(
         id="qwen4-35b-a3b-ninfer-32k-high",
         model_id="qwen4-35b-a3b",
-        label="IQ4_XS · NInfer · effort high · 32k",
+        label="IQ4_XS · NInfer · effort high · 32k (+64k recheck of truncated-wrong items)",
         precision="NInfer balanced build (IQ4_XS ~22.18 GB) + DFlash2 spec-decode",
         engine="NInfer (:8080, /v1/chat/completions)",
         harness="reasoning_bench.py (temp 0, 32768, sequential)",
         setup=(
             SetupDetail(label="reasoning_effort", value="high"),
             SetupDetail(label="temperature", value="0.0"),
-            SetupDetail(label="max_tokens", value="32768"),
+            SetupDetail(label="max_tokens", value="32768; items truncated and wrong at 32k re-run at 64k"),
         ),
-        notes="Reasoning-budget escalation: 8k runs truncated 33%/19% (discarded), 16k re-runs (12/13) "
-        "still truncated 12.6-16.7% and are deliberately NOT recorded. 32k truncation: AIME24 6.7% "
-        "(2/30), AIME25 3.3% (1/30), GPQA 4.5% (9/198). AIME-26 added 19/12: 32k run truncated "
-        "10% (3/30, at-threshold); per owner directive the 2 truncated-wrong items were "
-        "re-run @64k (1 flipped correct, 1 genuine miss) — recorded value 93.33 reflects the "
-        "budget mix, see result notes. Owner directive 19/12 (extended): truncated-wrong "
-        "items re-run @64k across AIME-24/25/26 + GPQA — net flips AIME-24 +1 (76.67), "
-        "AIME-25 +0 (86.67, genuine miss), AIME-26 +1 (93.33), GPQA +4 (83.84); remaining "
-        "misses at 64k are genuine, not budget-caused. "
+        notes="Reasoning-budget escalation: 8k runs truncated 33%/19% (discarded), 16k re-runs (13/12) "
+        "still truncated 12.6-16.7% and are deliberately NOT recorded. 32k truncation: AIME-24 6.7% "
+        "(2/30), AIME-25 3.3% (1/30), GPQA 4.5% (9/198), AIME-26 (added 19/12) 10% (3/30). "
+        "MIXED BUDGET (owner directive 19/12): only the items that were both truncated and wrong at "
+        "32k were re-run at 64k (AIME-24 2, AIME-25 1, AIME-26 2, GPQA 5) and their 64k outcomes "
+        "recorded — net flips AIME-24 +1 (76.67), AIME-25 +0 (86.67), AIME-26 +1 (93.33), GPQA +4 "
+        "(83.84). The recheck can only raise a score (truncated-correct and untruncated items were "
+        "not re-run), so these values sit above a uniform 32k run and are not a uniform 64k run. "
+        "Still at the token cap after the recheck: AIME-24 0/30, AIME-25 1/30, AIME-26 3/30, "
+        "GPQA 4/198. "
         "Raw data: ~/llmbench/qwen4_ab/reasoning32k-ninfer-high/, "
         "reasoning32k-aime26-ninfer-high/, aime26-64k-recheck-ninfer-high/, "
         "reasoning64k-recheck-ninfer-high/.",
@@ -125,11 +133,9 @@ CONFIGURATIONS = (
             SetupDetail(label="max_tokens", value="8192"),
         ),
         notes="Medium-effort chain 18/12 (W16). Fair-compare baseline: 3.8-27B medium rescored with the "
-        "answer-first parser = 87.73 (the 79.33 recorded for 3.8 used the old last-letter extractor). "
-        "LCB v6 @16k-high finished 19/12 (pass@1 62.56) but truncation 16.3% > 10% — NOT recorded, "
-        "pending owner budget decision (accept lower bound vs 32k rerun). Toolcall40 (0.975) and "
-        "vi-MCQ45 (0.9556) measured, not catalog benchmarks. Raw data: "
-        "~/llmbench/qwen4_ab/ninfer-q4-{mmlu14k,toolcall40,vnmcq45}-med/, ninfer-q4-lcb16k-high/.",
+        "answer-first parser = 87.73 (the earlier 79.33 for 3.8 used the old last-letter extractor). "
+        "Toolcall40 (97.5%) and vi-MCQ45 (95.56%) measured, not catalog benchmarks. Raw data: "
+        "~/llmbench/qwen4_ab/ninfer-q4-{mmlu14k,toolcall40,vnmcq45}-med/.",
     ),
 )
 
@@ -164,7 +170,7 @@ RESULTS = (
         value=93.2,
         run_at=date(2026, 12, 3),
         setup=(
-            SetupDetail(label="n", value="500 (full sanitized subset)"),
+            SetupDetail(label="n", value="500 (full test split)"),
             SetupDetail(label="scoring", value="pass@1, temp 0.2, [BEGIN]/[DONE] extract"),
         ),
         notes="extract-fail 3.4%; truncation 3.2%; avg 247 answer + 1002 reasoning tokens.",
@@ -204,6 +210,11 @@ RESULTS = (
             SetupDetail(label="n", value="3990 (mmlu_sub4k)"),
             SetupDetail(label="shots", value="5"),
             SetupDetail(label="scoring", value="loglikelihood multiple-choice (no extraction)"),
+            SetupDetail(
+                label="Not ranked",
+                value="3,990-item subset with log-likelihood scoring; not comparable with full "
+                "14,042-item generative runs",
+            ),
         ),
         notes="stderr ±0.59; QC 03/12 verdict TRUSTED. Thinking-OFF costs ~5 MMLU pts vs medium generative run — different measurement mode, compare within config only.",
     ),
@@ -248,8 +259,12 @@ RESULTS = (
         value=78.8,
         run_at=date(2026, 12, 11),
         setup=(
-            SetupDetail(label="n", value="500 (full test)"),
-            SetupDetail(label="scoring", value="pass@1, temp 0.2, [BEGIN]/[DONE] extract"),
+            SetupDetail(label="n", value="500 (full test split)"),
+            SetupDetail(label="scoring", value="pass@1, [BEGIN]/[DONE] extract"),
+            SetupDetail(
+                label="temperature",
+                value="0.2 (recorded for this MBPP run; the configuration default is 0.0)",
+            ),
         ),
         notes="394/500; extract-fail 5.8%, truncation 5.4% (27 items hit 8192); error 0; 35-min run. "
         "Below 3.8-27B's 93.2 while HumanEval is above it (93.9 vs 86.0) — MoE 3B-active profile.",
@@ -279,7 +294,7 @@ RESULTS = (
         notes="Run spanned 12/11-12; first 7776 records re-scored offline after extractor fix "
         "(old extractor took the LAST standalone letter — 3090 mislabels on answer-first content; "
         "backup mmlu14k.jsonl.bak-extract-v1). truncation 0.42%, error 0, no-pred 55 counted wrong. "
-        "3.8-27B full-14k twin: 79.33.",
+        "3.8-27B medium full-14k twin: 87.73 (rescored 18/12 with the answer-first parser).",
     ),
     PrivateBenchmarkResult(
         configuration_id="qwen4-35b-a3b-ninfer-high",
@@ -291,8 +306,9 @@ RESULTS = (
             SetupDetail(label="scoring", value="numeric-first + expression/string fallback (re-scored offline)"),
         ),
         notes="Overnight run 12/12; re-scored 55.9→58.3 (numeric-only extractor missed non-numeric "
-        "golds like 'quarter'/'yes'). testmini has 0 MCQ rows — no options-corruption risk. "
-        "truncation 0.5%, error 0.",
+        "golds like 'quarter'/'yes'). NEEDS RE-CHECK: an earlier note said testmini has 0 MCQ rows; "
+        "it has about 540 multiple-choice items of 1000, so the option-parsing failure that voided "
+        "the first MMMU run was not ruled out for this score. truncation 0.5%, error 0.",
     ),
     PrivateBenchmarkResult(
         configuration_id="qwen4-35b-a3b-ninfer-high",
@@ -303,7 +319,7 @@ RESULTS = (
             SetupDetail(label="n", value="1000 (nielsr/docvqa_1200_examples mirror subset)"),
             SetupDetail(label="scoring", value="ANLS character-level, threshold 0.5, max over references"),
         ),
-        notes="Mirror subset, not official full val (5340) — short-answer bias possible. "
+        notes="Mirror subset, not the official full val (5,349 questions) — short-answer bias possible. "
         "truncation 0%, error 0; 44 fails are honest near-misses.",
     ),
     PrivateBenchmarkResult(
@@ -316,7 +332,8 @@ RESULTS = (
             SetupDetail(label="scoring", value="numeric-first + sympy expression/string fallback"),
         ),
         notes="truncation 0.8%, error 0, avg 17.3s. AIME-24/25 + GPQA-Diamond 8k runs had 33%/19% "
-        "truncation (high-effort reasoning exceeds 8192) — NOT recorded; 16k re-runs queued.",
+        "truncation (high-effort reasoning exceeds 8192) — NOT recorded; those benchmarks are in the "
+        "32k configuration.",
     ),
     PrivateBenchmarkResult(
         configuration_id="qwen4-35b-a3b-ninfer-high",
@@ -342,10 +359,10 @@ RESULTS = (
             SetupDetail(label="n", value="30 (AIME 2024 I+II)"),
             SetupDetail(label="scoring", value="exact integer final answer"),
         ),
-        notes="23/30 (76.67). Budget mix per owner directive 19/12: 28 items @32k + the 2 "
-        "32k-truncated-wrong items re-run @64k — _13 flipped CORRECT (197✓); _3 still wrong "
-        "at full 64k (pred 384 vs gold 385, off-by-one — genuine near-miss). Post-recheck "
-        "truncation 0/30; error 0. Original run 13/12: 22/30 @32k (trunc 6.7%); 16k arm "
+        notes="23/30 (76.67). Mixed budget per owner directive 19/12: 28 items @32k + the 2 "
+        "items truncated and wrong @32k re-run @64k — _13 flipped CORRECT (197✓); _3 still wrong "
+        "at 64k with a finished answer (pred 384 vs gold 385, off-by-one). Upward-only: no "
+        "other item was re-run. Post-recheck truncation 0/30; error 0. Original run 13/12: 22/30 @32k (trunc 6.7%); 16k arm "
         "66.67 (trunc 16.7%) not recorded.",
     ),
     PrivateBenchmarkResult(
@@ -357,9 +374,10 @@ RESULTS = (
             SetupDetail(label="n", value="30 (AIME 2025)"),
             SetupDetail(label="scoring", value="exact integer final answer"),
         ),
-        notes="26/30 — UNCHANGED after recheck. Owner directive 19/12: the single "
-        "32k-truncated-wrong item (_14) re-run @64k — still WRONG (pred 123 vs gold 735, "
-        "full 65k consumed) = genuine miss, not budget-caused. Original run 13/12: 26/30 "
+        notes="26/30 — UNCHANGED after recheck. Owner directive 19/12: the single item truncated "
+        "and wrong @32k (_14) re-run @64k — still WRONG (pred 123 vs gold 735): it used the full "
+        "64k budget (hit the cap), so this miss is still budget-truncated (1/30 at the cap). "
+        "Original run 13/12: 26/30 "
         "@32k (trunc 3.3%); 16k arm 73.33 not recorded.",
     ),
     PrivateBenchmarkResult(
@@ -371,10 +389,11 @@ RESULTS = (
             SetupDetail(label="n", value="198 (GPQA Diamond, hendrydong mirror)"),
             SetupDetail(label="scoring", value="boxed \\boxed{X} first, answer-first letter cascade fallback"),
         ),
-        notes="166/198 (83.84). Budget mix per owner directive 19/12: 193 items @32k + the "
-        "5 truncated-wrong items re-run @64k — 4 flipped CORRECT (_8 B, _12 B, _15 B, _64 C: "
-        "corrected its 32k answer B); _10 still wrong (C vs D at full 64k) = genuine miss. "
-        "Remaining truncation 4/198 = seeded 32k-CORRECT items (kept as-is). error 0. "
+        notes="166/198 (83.84). Mixed budget per owner directive 19/12: 193 items @32k + the "
+        "5 items truncated and wrong @32k re-run @64k — 4 flipped CORRECT (_8 B, _12 B, _15 B, "
+        "_64 C: corrected its 32k answer B); _10 still wrong at 64k (C vs D). Upward-only: no "
+        "other item was re-run. Remaining truncation 4/198 = 32k-truncated items that were "
+        "already correct (kept as-is). error 0. "
         "Original 17/12: 162/198 @32k (trunc 4.5%, resumed from 32/198 checkpoint); 16k arm "
         "80.30 not recorded; 8k discarded (trunc 19%).",
     ),
@@ -403,12 +422,14 @@ RESULTS = (
             SetupDetail(label="n", value="30 (AIME 2026, MathArena/aime_2026)"),
             SetupDetail(label="scoring", value="integer equality (extract_number, answer-first prompt)"),
         ),
-        notes="28/30 (93.33). Budget mix per owner directive 19/12: 28 items @32k + the 2 "
-        "32k-truncated wrong items re-run @64k. _28 flipped CORRECT at 64k (hit cap, answer "
-        "extracted pre-truncation); _29 still wrong at 64k (pred 4374 vs gold 393, full 64k "
-        "consumed, no conclusion — genuine miss, not budget). _10 truncated@32k but correct. "
-        "_14 genuine wrong @32k (pred 1024 vs gold 83, finish=stop). error 0; avg 44.4s/item. "
-        "Same protocol as AIME24 73.33 / AIME25 86.67. "
+        notes="28/30 (93.33). Mixed budget per owner directive 19/12: 28 items @32k + the 2 "
+        "items truncated and wrong @32k re-run @64k. _28 flipped CORRECT at 64k although it "
+        "hit the 64k cap (answer extracted before the cut); _29 still wrong (pred 4374 vs gold "
+        "393): it hit the 64k cap without a final answer. _10 truncated @32k but correct (not "
+        "re-run). Still at the token cap after the recheck: 3/30 (_10, _28, _29). Upward-only: "
+        "no other item was re-run. _14 wrong @32k with a finished answer (pred 1024 vs gold 83, "
+        "finish=stop). error 0; avg 44.4s/item. "
+        "Same protocol as AIME-24 76.67 / AIME-25 86.67. "
         "Raw: ~/llmbench/qwen4_ab/reasoning32k-aime26-ninfer-high/ + aime26-64k-recheck-ninfer-high/.",
     ),
 )

@@ -132,3 +132,13 @@ def test_deepeval_multimodal_contract_is_available():
         assert segments[1] is image
     finally:
         _MLLM_IMAGE_REGISTRY.pop(image._id, None)
+
+
+def test_metric_package_refuses_other_library_versions(monkeypatch):
+    import pytest
+
+    import app.evals as evals
+
+    monkeypatch.setattr(evals, "version", lambda name: "0.0.1")
+    with pytest.raises(RuntimeError, match="ragas 0.0.1 is installed but the metric adapters need 0.4.4"):
+        evals.check_metric_library_versions()

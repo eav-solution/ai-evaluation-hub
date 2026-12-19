@@ -4,7 +4,6 @@ from datetime import date
 
 from app.model_benchmarks.builders import not_reported_pricing, reported_pricing, source
 from app.model_benchmarks.history.benchmarks import (
-    CODING,
     GK,
     MM,
     MM_UNDERSTANDING,
@@ -639,9 +638,10 @@ SCORES: tuple[BenchmarkScore, ...] = (
            ("Prompt", "Prompt addendum to the Airline and Telecom agent policy")),
     _score("claude-sonnet-4-5-20250929", "osworld-verified", 61.4, SONNET_45_LAUNCH,
            ("Harness", "Official OSWorld-Verified framework, 100 max steps"), ("Trials", "Averaged across 4 runs")),
-    _score("claude-sonnet-4-5-20250929", "aime-2025", 100.0, SONNET_45_LAUNCH,
-           ("Tools", "Python"), ("Sampling", "Temperature 1.0; 64K reasoning tokens for the Python configuration"),
-           ("Also reported", "87.0 (no tools)")),
+    _score("claude-sonnet-4-5-20250929", "aime-2025-tools", 100.0, SONNET_45_LAUNCH,
+           ("Tools", "Python"), ("Sampling", "Temperature 1.0; 64K reasoning tokens for the Python configuration")),
+    _score("claude-sonnet-4-5-20250929", "aime-2025", 87.0, SONNET_45_LAUNCH,
+           ("Tools", "No tools"), ("Also reported", "100.0 (with Python)")),
     _score("claude-sonnet-4-5-20250929", "gpqa-diamond", 83.4, SONNET_45_LAUNCH,
            ("Table row", "Graduate-level reasoning, GPQA Diamond")),
     _score("claude-sonnet-4-5-20250929", "mmmlu", 89.1, SONNET_45_LAUNCH,
@@ -778,10 +778,11 @@ SCORES: tuple[BenchmarkScore, ...] = (
            ("Effort", "Highest available effort"),
            ("Also reported", "Fable 5.2: 74.6%")),
     # Legacy scores for archived catalog model claude-haiku-4-5 (launch table image, read from the WebFetch-saved PNG).
-    _score("claude-haiku-4-5", "aime-2025", 96.3, HAIKU_45_LAUNCH,
+    _score("claude-haiku-4-5", "aime-2025-tools", 96.3, HAIKU_45_LAUNCH,
            ("Tools", "Python"),
-           ("Runs", "Average of 10 independent runs, each pass@1 over 16 trials; 128K thinking budget; default sampling"),
-           ("Also reported", "80.7 (no tools)")),
+           ("Runs", "Average of 10 independent runs, each pass@1 over 16 trials; 128K thinking budget; default sampling")),
+    _score("claude-haiku-4-5", "aime-2025", 80.7, HAIKU_45_LAUNCH,
+           ("Tools", "No tools"), ("Also reported", "96.3 (with Python)")),
     _score("claude-haiku-4-5", "mmmu", 73.2, HAIKU_45_LAUNCH,
            ("Split", "Validation"),
            ("Runs", "Averaged over 10 runs; default sampling; 128K thinking budget")),

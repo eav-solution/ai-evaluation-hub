@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import bcrypt
 import jwt
 from cryptography.fernet import Fernet
+from fastapi import HTTPException
 
 from app.config import settings
 
@@ -32,13 +33,18 @@ def decode_access_token(token: str) -> str | None:
 
 
 def _fernet() -> Fernet:
-    if not settings.fernet_key:
-        raise RuntimeError(
-            "FERNET_KEY is not set. Generate one with: "
-            'python -c "from cryptography.fernet import Fernet; '
-            'print(Fernet.generate_key().decode())"'
-        )
-    return Fernet(settings.fernet_key.encode())
+    # An HTTPException, so a request answers with this text instead of a bare 500.
+    problem = "is not set" if not settings.fernet_key else "is not a valid Fernet key"
+    try:
+        return Fernet(settings.fernet_key.encode())
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                f"The server cannot store or read provider keys: FERNET_KEY {problem}. "
+                "Ask the administrator to set it in .env (see the README) and restart."
+            ),
+        ) from exc
 
 
 def encrypt_secret(value: str) -> str:

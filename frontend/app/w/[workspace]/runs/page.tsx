@@ -5,7 +5,7 @@ import {useParams} from "next/navigation";
 import {useEffect, useState} from "react";
 
 import {api} from "@/lib/api";
-import type {Run} from "@/lib/types";
+import {RUN_MODE_LABELS, type Run} from "@/lib/types";
 
 export default function RunsPage() {
   const {workspace} = useParams<{workspace: string}>();
@@ -45,7 +45,7 @@ export default function RunsPage() {
       <section className="panel run-list">
         {runs.map((run) => (
           <Link className="run-row" href={`/w/${workspace}/runs/${run.id}`} key={run.id}>
-            <span><strong>{run.name}</strong><small>{run.mode} · {new Date(run.created_at).toLocaleString()}</small></span>
+            <span><strong>{run.name}</strong><small>{RUN_MODE_LABELS[run.mode] ?? run.mode} · {new Date(run.created_at).toLocaleString()}</small></span>
             <div className="run-progress">
               <span className={`status ${run.status}`}>{run.status}</span>
               <div className="progress"><span style={{width: `${run.progress_total ? run.progress_done / run.progress_total * 100 : 0}%`}} /></div>
