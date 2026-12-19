@@ -1,15 +1,13 @@
 services:
   web:
     build: ./frontend
-    command: npm run dev -- --hostname 0.0.0.0
-    volumes:
-      - ./frontend:/app
-      - frontend_node_modules:/app/node_modules
     ports:
-      - "3000:3000"
+      - "${WEB_PORT:-3000}:3000"
+    restart: unless-stopped
     environment:
       API_INTERNAL_URL: http://api:8000
-      WATCHPACK_POLLING: "true"
+      HOSTNAME: "0.0.0.0"
+      PORT: "3000"
     depends_on:
       api:
         condition: service_started
@@ -21,6 +19,7 @@ services:
       POSTGRES_DB: evalhub
     ports:
       - "5432:5432"
+    restart: unless-stopped
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -33,9 +32,13 @@ services:
     image: redis:7
     ports:
       - "6379:6379"
+    restart: unless-stopped
 
   minio:
-    image: minio/minio:latest
+    # minio/minio đã bị xoá khỏi Docker Hub (09/2026) + quay.io chặn anon (09/2026)
+    # → dùng bản Bitnami legacy (MinIO 2025.5.24), chạy root vì /data do volume mount
+    image: bitnamilegacy/minio:latest
+    user: root
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: minio
@@ -43,6 +46,7 @@ services:
     ports:
       - "9000:9000"
       - "9001:9001"
+    restart: unless-stopped
     volumes:
       - miniodata:/data
     healthcheck:
@@ -59,6 +63,7 @@ services:
       - ./backend:/app
     ports:
       - "8000:8000"
+    restart: unless-stopped
     environment:
       DATABASE_URL: postgresql+psycopg://postgres:postgres@postgres:5432/evalhub
       JWT_SECRET: ${JWT_SECRET:-dev-secret-change-me}
@@ -81,6 +86,7 @@ services:
     image: evalhub-backend
     build: ./backend
     command: celery -A app.celery_app.celery_app worker --loglevel=info --concurrency=2
+    restart: unless-stopped
     volumes:
       - ./backend:/app
     environment:
@@ -104,6 +110,7 @@ services:
     image: evalhub-backend
     build: ./backend
     command: celery -A app.celery_app.celery_app beat --loglevel=info --schedule=/tmp/celerybeat-schedule --pidfile=/tmp/celerybeat.pid
+    restart: unless-stopped
     volumes:
       - ./backend:/app
     environment:
